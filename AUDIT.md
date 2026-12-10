@@ -445,3 +445,64 @@ node --test test/console.test.js   # 63 passed
 - `portOwner()` 每次状态查询都会 `spawn` 一次 `ss`，前端 5 秒轮询一次。属于开销而非缺陷，加缓存会引入"进程已换、PID 还是旧的"这类误判，暂不动。
 - 反代只校验首个请求的 Basic 认证，后续 keep-alive 请求不再校验。设计如此（否则 WebSocket 无法透传），连接本身已认证过，可接受。
 - `uninstall.sh` 的目录白名单依赖 `dsh-console.js` 存在性判断，理论上用户可以在任意目录放一个同名文件骗过它——但那需要用户自己主动构造，且删除范围就是用户指定的 `PREFIX`。
+
+## 十四、第五轮复查（1.6.6）
+
+这一轮盯的是"很难在当场发现"的问题：要积累一段时间才出现的计数、失败之后怎么善后、平台判断走错分支。
+
+### 14.1 子进程起不来 = 整个控制台退出
+
+`child_process.spawn()` 在二进制不存在（ENOENT）、权限不足（EACCES）时会异步抛 `error` 事件。**没有监听器时，Node 直接把它抛到顶层**，进程退出。实测：
+
+```bash
+$ node -e 'require("child_process").spawn("dsh-no-such-xyz",[])'
+node:events:497  Error: spawn dsh-no-such-xyz ENOENT   ← 退出码 1
+```
+
+控制台里有五处 `spawn`，全部没接 `error`：安装 dsh、一键配置、插件更新、更新应用脚本、回滚。也就是说 `npm` 的路径只要因为任何原因失效，用户点一下"安装"就是网页失联 + 后台进程消失。
+
+修复：统一 `guardSpawn(child, label, onError)`，写日志 + 把状态位改成失败。
+
+### 14.2 macOS 的开机自启是空操作
+
+`installService()` 不区分平台，非 Windows 一律往 `~/.config/systemd/user` 写 unit，然后跑 `systemctl --user`。macOS 上这两个都不存在：文件写下去了，`spawnSync` 返回 null，最后提示用户"请手动执行 systemctl daemon-reload"。用户照着做只会看到 command not found。
+
+修复：新增 `IS_MAC`，darwin 分支生成 `~/Library/LaunchAgents/io.dsh.console.plist`，`launchctl unload` 后 `launchctl load -w`；卸载走对应的 `launchctl unload -w` + 删文件。
+
+### 14.3 崩溃自动重启：三个独立的失效点
+
+1. **配额不衰减**。`restartAttempts` 只在手动启动时清零，dsh 正常运行时不清。零散崩 5 次（可能横跨一个月）之后第 6 次直接放弃，界面仍显示"监控中"。
+2. **放弃后不可恢复**。放弃时 `clearInterval(watchdogTimer)`，手动启动虽然清了 `watchdogGaveUp`，但定时器已经没了，之后再崩还是不会重启，只能重启控制台。
+3. **改设置不生效**。`startWatchdog` 只在 `serve` 里调用一次，而且 `if (!config.restartOnCrash) return` 读的是启动时的值。用户在设置页开关"崩溃自动重启"，实际要重启控制台才生效，界面上没有任何提示。
+
+修复：定时器改单例常驻、每轮现读 `config.restartOnCrash`、运行超过 3 分钟清零计数、保存配置后立即重新挂载。
+
+### 14.4 更新失败后没法收拾
+
+`apply.js` 的拷贝循环没有 try/catch。中途失败（磁盘满、权限、路径冲突）时：旧控制台已经被 `process.exit` 结束，文件处于半新半旧，脚本自己写一行日志就退出了。用户手上是一个既起不来、又说不清是什么版本的目录。
+
+修复：失败时从刚生成的 `backup/` 整目录还原，并把 "已从备份还原到更新前版本" 写进 `apply.log`。
+
+测试方式：构造一个 stage 目录，让 `ui.html` 在包里是目录、在安装目录里是文件，`cpSync` 必然失败；断言失败后 `dsh-console.js` 仍是旧内容、日志里有还原记录。
+
+### 14.5 --port 在省略 serve 时仍然丢
+
+上一版的 `restartArgs()` 是 `argv[0] === "serve" ? argv.slice(1) : []`。但 `serve` 是默认命令、可以省略：`dsh-console --port 3087` 时 `argv[0]` 是 `--port`，整个数组返回空，更新重启又回到 3088。上一版的端到端测试恰好用的是带 `serve` 的写法，所以没暴露。
+
+修复：按参数名挑 `--port` / `--host`，同时支持 `--port 3087` 与 `--port=3087`。用 `vm` 直接调这个函数覆盖四种写法。
+
+### 14.6 反代停止后的上游连接泄漏
+
+`stopProxy()` 遍历 `proxyState.sockets` 销毁客户端连接，再 `server.closeAllConnections()`。但 `client.pipe(upstream)` 不会把 `destroy` 传给对端，发往 dsh 的连接要等 dsh 自己关。频繁启停反代时这些连接会攒着。
+
+修复：上游 socket 建立后登记进同一个集合，`close` 时移除。
+
+### 14.7 测试与冒烟
+
+用例 63 → 70。另外把 1.6.6 的 tar 包解到干净目录实跑：`version` 输出正确，`serve --port 3099` 起得来，带 token 的 `/api/status` 返回 `ok: true`、版本 1.6.6，首页 200。
+
+### 14.8 已知未修
+
+- `apply.js` 用 `cpSync(force)` 覆盖，不会删除新版本里已移除的文件（与 `install.sh` 同类问题，但更新包结构稳定，暂不动）。
+- 反代仍固定连 `127.0.0.1`，dsh 只监听 `::1` 时不通。
+- 预设插件从本地缓存 tarball 安装，profile 里记的是 `file:` 路径；清空 `~/.dsh-console/plugin-cache` 后重新安装会失败，需要重新走一键配置。属于已知限制，记在文档里而不是悄悄改行为。
