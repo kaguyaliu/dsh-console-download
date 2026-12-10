@@ -1,6 +1,6 @@
 diff -ruN a/bootstrap.ps1 b/bootstrap.ps1
---- a/bootstrap.ps1	2026-12-11 01:41:04.170896455 +0800
-+++ b/bootstrap.ps1	2026-12-11 01:41:04.175896447 +0800
+--- a/bootstrap.ps1	2026-12-11 01:46:19.416409659 +0800
++++ b/bootstrap.ps1	2026-12-11 01:46:19.421409651 +0800
 @@ -57,7 +57,10 @@
          if ($Actual -ne $Expected.ToLower()) { throw "Node.js 安装包 SHA256 校验失败" }
          Write-Host "[bootstrap] SHA256 校验通过"
@@ -14,8 +14,8 @@ diff -ruN a/bootstrap.ps1 b/bootstrap.ps1
  
      if (Test-Path $Dest) { Remove-Item $Dest -Recurse -Force }
 diff -ruN a/bootstrap.sh b/bootstrap.sh
---- a/bootstrap.sh	2026-12-11 01:41:04.170896455 +0800
-+++ b/bootstrap.sh	2026-12-11 01:41:04.175896447 +0800
+--- a/bootstrap.sh	2026-12-11 01:46:19.416409659 +0800
++++ b/bootstrap.sh	2026-12-11 01:46:19.421409651 +0800
 @@ -37,21 +37,63 @@
      aarch64|arm64) NODE_ARCH="arm64" ;;
      *) fail "不支持的 CPU 架构: $ARCH" ;;
@@ -88,8 +88,8 @@ diff -ruN a/bootstrap.sh b/bootstrap.sh
    NODE_BIN="$NODE_DIR/bin"
    say "已准备 Node.js $NODE_VERSION"
 diff -ruN a/dsh-console.js b/dsh-console.js
---- a/dsh-console.js	2026-12-11 01:41:04.172896452 +0800
-+++ b/dsh-console.js	2026-12-11 01:41:04.177896444 +0800
+--- a/dsh-console.js	2026-12-11 01:46:19.418409656 +0800
++++ b/dsh-console.js	2026-12-11 01:46:19.422409649 +0800
 @@ -22,6 +22,7 @@
  const VERSION = "1.6.3";
  const PNPM_VERSION = "9.15.9";
@@ -111,7 +111,34 @@ diff -ruN a/dsh-console.js b/dsh-console.js
  const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
  let updateBusy = false;
  const STATE_FILE = path.join(HOME, "state.json");
-@@ -159,7 +166,7 @@
+@@ -75,7 +82,25 @@
+ 
+ function writeJson(file, value) {
+   ensureHome();
+-  fs.writeFileSync(file, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
++  const text = JSON.stringify(value, null, 2) + "\n";
++  // 直接覆盖写：写到一半断电/被杀，config.json 就成了半截 JSON，下次启动解析失败、
++  // 整份配置回退默认值——token 会重新生成，所有已保存的地址立刻失效。
++  // 改成写临时文件 + fsync + rename，并保留上一版做 .bak。
++  const tmp = file + ".tmp";
++  const fd = fs.openSync(tmp, "w", 0o600);
++  try {
++    fs.writeFileSync(fd, text);
++    fs.fsyncSync(fd);
++  } finally {
++    fs.closeSync(fd);
++  }
++  fs.renameSync(tmp, file);
++  try {
++    // 备份与主文件保持一致（而不是慢一版），这样恢复出来就是最后一次成功保存的状态
++    fs.copyFileSync(file, file + ".bak");
++  } catch {
++    /* 备份失败不影响主流程 */
++  }
+ }
+ 
+ function fileSize(file) {
+@@ -159,7 +184,7 @@
      autoStart: false,
      restartOnCrash: true,
      updateMode: "force",
@@ -120,8 +147,25 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      proxy: {
        enabled: false,
        host: "0.0.0.0",
-@@ -179,8 +186,11 @@
-   const stored = readJson(CONFIG_FILE, {});
+@@ -176,11 +201,27 @@
+ function loadConfig() {
+   ensureHome();
+   const defaults = defaultConfig();
+-  const stored = readJson(CONFIG_FILE, {});
++  let stored = readJson(CONFIG_FILE, null);
++  if (stored === null && fs.existsSync(CONFIG_FILE)) {
++    // 文件在但解析不了，说明上次写坏了。用上一版备份救回来，别让用户的 token 和设置一起蒸发。
++    const backup = readJson(CONFIG_FILE + ".bak", null);
++    if (backup) {
++      stored = backup;
++      try {
++        fs.copyFileSync(CONFIG_FILE + ".bak", CONFIG_FILE);
++      } catch {
++        /* 恢复失败就先用内存里的 */
++      }
++    }
++  }
++  stored = stored || {};
    const config = { ...defaults, ...stored };
    config.proxy = { ...defaults.proxy, ...(stored.proxy || {}) };
 +  // token 必须在生成时就落盘。如果只在内存里生成，重启后会换一个新的，
@@ -133,7 +177,42 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    return config;
  }
  
-@@ -230,7 +240,11 @@
+@@ -225,12 +266,46 @@
+   return process.execPath;
+ }
+ 
++const nodeVersionCache = new Map();
++function nodeVersionOf(bin) {
++  if (!bin || bin === process.execPath) return process.version.replace(/^v/, "");
++  let mtime = 0;
++  try {
++    mtime = fs.statSync(bin).mtimeMs;
++  } catch {
++    return "";
++  }
++  const cached = nodeVersionCache.get(bin);
++  if (cached && cached.mtime === mtime && Date.now() - cached.at < 60000) return cached.version;
++  const result = spawnSync(bin, ["-p", "process.versions.node"], { encoding: "utf8", windowsHide: true, timeout: 15000 });
++  const version = result.status === 0 ? String(result.stdout || "").trim() : "";
++  nodeVersionCache.set(bin, { mtime, version, at: Date.now() });
++  return version;
++}
++
++// 真正用来跑 dsh 的 node：配置里填了就用配置的，否则用控制台自己的。
++// 以前只定义了 resolveNodePath 却从没调用，设置页那个“Node 路径”填了等于没填。
++function activeNode(config) {
++  let bin = process.execPath;
++  try {
++    bin = resolveNodePath(config);
++  } catch {
++    bin = process.execPath;
++  }
++  const version = nodeVersionOf(bin);
++  return { bin, version: version || process.version.replace(/^v/, "") };
++}
++
+ function resolveDshEntry(config) {
+   if (config.dshPath) {
      if (!fs.existsSync(config.dshPath)) throw new Error(`dshPath 不存在: ${config.dshPath}`);
      return config.dshPath.endsWith(".js") ? { js: config.dshPath } : { exe: config.dshPath };
    }
@@ -146,7 +225,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    const nodeDir = path.dirname(process.execPath);
    const localCandidates = [
      path.join(nodeDir, "..", "lib", "node_modules", "@deepseek-ai", "dsh", "lib", "bin.js"),
-@@ -273,7 +287,7 @@
+@@ -273,16 +348,16 @@
      dshEntryCache = { at: Date.now(), entry: { exe: dsh } };
      return dshEntryCache.entry;
    }
@@ -155,7 +234,27 @@ diff -ruN a/dsh-console.js b/dsh-console.js
  }
  
  function quoteWindows(value) {
-@@ -305,7 +319,8 @@
+   return /[\s"]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+ }
+ 
+-function dshCommand(entry, args) {
++function dshCommand(entry, args, nodeBin) {
+   if (entry.js) {
+-    return { cmd: process.execPath, args: [entry.js, ...args] };
++    return { cmd: nodeBin || process.execPath, args: [entry.js, ...args] };
+   }
+   if (IS_WIN && /\.(cmd|bat)$/i.test(entry.exe)) {
+     const line = [quoteWindows(entry.exe), ...args.map(quoteWindows)].join(" ");
+@@ -291,7 +366,7 @@
+   return { cmd: entry.exe, args };
+ }
+ 
+-function dshVersionOf(entry) {
++function dshVersionOf(entry, config) {
+   const key = entry.js || entry.exe;
+   let mtime = 0;
+   try {
+@@ -305,16 +380,20 @@
    if (entry.js) {
      try {
        const packageFile = path.join(path.dirname(entry.js), "..", "package.json");
@@ -165,8 +264,10 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      } catch {
        /* 回退到命令行 */
      }
-@@ -314,7 +329,10 @@
-     const command = dshCommand(entry, ["--version"]);
+   }
+   if (!version) {
+-    const command = dshCommand(entry, ["--version"]);
++    const command = dshCommand(entry, ["--version"], config ? activeNode(config).bin : process.execPath);
      const result = spawnSync(command.cmd, command.args, { encoding: "utf8", windowsHide: true, timeout: 15000 });
      const text = `${result.stdout || ""}${result.stderr || ""}`.trim();
 -    version = text.split(/\r?\n/).pop() || "";
@@ -177,12 +278,12 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    }
    versionCache.set(key, { mtime, version, at: Date.now() });
    return version;
-@@ -323,7 +341,20 @@
+@@ -323,16 +402,33 @@
  function detectDsh(config) {
    try {
      const entry = resolveDshEntry(config);
 -    return { ok: true, path: entry.js || entry.exe, version: dshVersionOf(entry), error: "" };
-+    const version = dshVersionOf(entry);
++    const version = dshVersionOf(entry, config);
 +    // 入口文件存在不等于装好了：npm 装到一半时 lib/bin.js 已有尺寸但内容不全、
 +    // 或入口指向残缺安装，--version 会失败或返回空。此时必须报未就绪，
 +    // 否则 UI 会显示“可以使用”，点下去才炸。
@@ -199,10 +300,12 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    } catch (error) {
      return { ok: false, path: "", version: "", error: error.message };
    }
-@@ -331,8 +362,12 @@
+ }
  
- function nodeCompatibility(dshVersion) {
-   const node = process.version.replace(/^v/, "");
+-function nodeCompatibility(dshVersion) {
+-  const node = process.version.replace(/^v/, "");
++function nodeCompatibility(dshVersion, nodeVersion) {
++  const node = nodeVersion || process.version.replace(/^v/, "");
 +  if (!versionTuple(dshVersion)) {
 +    // 版本未知时给一个“要求”只会误导：显示成 22.0.0 会让人以为够用了
 +    return { node, required: "", ok: true, unknown: true };
@@ -213,7 +316,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
  }
  
  /* ------------------------------------------------------------------ */
-@@ -364,11 +399,29 @@
+@@ -364,11 +460,29 @@
    return next;
  }
  
@@ -244,7 +347,27 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      if (!parts.length) return false;
      if (entry) {
        const target = path.resolve(entry);
-@@ -573,7 +626,7 @@
+@@ -538,7 +652,8 @@
+   const running = alive || owner != null;
+   const managed = Boolean(info && alive && (owner == null || owner === info.pid));
+   const detected = detectDsh(config);
+-  const compatibility = nodeCompatibility(detected.version);
++  const node = activeNode(config);
++  const compatibility = nodeCompatibility(detected.version, node.version);
+   const state = readState();
+   return {
+     running,
+@@ -555,7 +670,8 @@
+     dshPath: detected.path,
+     dshReady: detected.ok,
+     dshError: detected.error,
+-    nodeVersion: process.version,
++    nodeVersion: "v" + node.version,
++    nodePath: node.bin,
+     nodeCompatible: compatibility.ok,
+     nodeRequired: compatibility.required,
+     install: installSnapshot(),
+@@ -573,20 +689,20 @@
  async function startDsh(config, options = {}) {
    const status = await getStatus(config);
    if (status.running) {
@@ -253,7 +376,33 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      return { ok: true, message: `DeepSeek Harness 已在运行 (PID ${status.pid})`, status };
    }
    if (portOwner(config.port) != null) {
-@@ -706,6 +759,18 @@
+     throw new Error(`端口 ${config.port} 已被其他进程占用`);
+   }
+   const entry = resolveDshEntry(config);
+-  const dshVersion = dshVersionOf(entry);
++  const dshVersion = dshVersionOf(entry, config);
+   if (!versionAtLeast(dshVersion, "0.2.0")) {
+     throw new Error(`无法识别 dsh 版本: ${dshVersion || "未知"}`);
+   }
+-  const nodeVersion = process.version.replace(/^v/, "");
+-  if (versionAtLeast(dshVersion, "0.2.2") && !versionAtLeast(nodeVersion, "24.9.0")) {
+-    throw new Error(`dsh ${dshVersion} 需要 Node.js 24.9.0+，当前控制台运行在 ${nodeVersion}。请用 Node.js 24.9+ 启动控制台`);
++  const node = activeNode(config);
++  if (versionAtLeast(dshVersion, "0.2.2") && !versionAtLeast(node.version, "24.9.0")) {
++    throw new Error(`dsh ${dshVersion} 需要 Node.js 24.9.0+，当前使用 ${node.bin}（${node.version}）。请在设置里填写 Node.js 24.9+ 的路径，或用 24.9+ 启动控制台`);
+   }
+   const args = dshArgs(config, dshVersion);
+   ensureHome();
+@@ -597,7 +713,7 @@
+     restartAttempts: options.auto ? readState().restartAttempts || 0 : 0,
+     watchdogGaveUp: options.auto ? Boolean(readState().watchdogGaveUp) : false,
+   });
+-  const command = dshCommand(entry, args);
++  const command = dshCommand(entry, args, node.bin);
+   const fd = fs.openSync(LOG_FILE, "a");
+   let child;
+   try {
+@@ -706,6 +822,18 @@
    };
  }
  
@@ -272,7 +421,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
  function installDsh() {
    const current = installSnapshot();
    if (current.running) throw new Error("已有安装任务正在进行，请稍候");
-@@ -713,7 +778,11 @@
+@@ -713,7 +841,11 @@
    ensureHome();
    fs.writeFileSync(INSTALL_LOG, "");
    const fd = fs.openSync(INSTALL_LOG, "a");
@@ -285,7 +434,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    let cmd = npm;
    let argv = args;
    if (IS_WIN && /\.(cmd|bat)$/i.test(npm)) {
-@@ -728,6 +797,7 @@
+@@ -728,6 +860,7 @@
      env: { ...process.env },
    });
    fs.closeSync(fd);
@@ -293,7 +442,27 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    child.unref();
    writeJson(INSTALL_STATE, { pid: child.pid, startedAt: Date.now() });
    versionCache.clear();
-@@ -862,7 +932,9 @@
+@@ -802,7 +935,7 @@
+ }
+ 
+ function dshEnv(config, pnpm) {
+-  const nodeDir = path.dirname(process.execPath);
++  const nodeDir = path.dirname(activeNode(config).bin);
+   const env = {
+     ...process.env,
+     PATH: [pnpm.dir, nodeDir, process.env.PATH || ""].join(path.delimiter),
+@@ -811,8 +944,8 @@
+   return env;
+ }
+ 
+-function runDshSync(entry, args, env, timeout) {
+-  const command = dshCommand(entry, args);
++function runDshSync(entry, args, env, timeout, nodeBin) {
++  const command = dshCommand(entry, args, nodeBin);
+   return spawnSync(command.cmd, command.args, {
+     env,
+     encoding: "utf8",
+@@ -862,7 +995,9 @@
      const npm = findExecutable("npm");
      if (!npm) throw new Error("未找到 npm。请先安装 Node.js 24.9+");
      log("正在安装 @deepseek-ai/dsh ...");
@@ -304,7 +473,28 @@ diff -ruN a/dsh-console.js b/dsh-console.js
        encoding: "utf8",
        windowsHide: true,
        timeout: 600000,
-@@ -913,14 +985,42 @@
+@@ -873,9 +1008,9 @@
+     detected = detectDsh(config);
+     if (!detected.ok) throw new Error("dsh 安装后仍不可用: " + detected.error);
+   }
+-  const compatibility = nodeCompatibility(detected.version);
++  const compatibility = nodeCompatibility(detected.version, activeNode(config).version);
+   if (!compatibility.ok) {
+-    throw new Error(`dsh ${detected.version} 需要 Node.js ${compatibility.required}+，当前 ${compatibility.node}。请用新版本 Node.js 启动本控制台`);
++    throw new Error(`dsh ${detected.version} 需要 Node.js ${compatibility.required}+，当前使用 ${activeNode(config).bin}（${compatibility.node}）。请在设置里填写 Node.js ${compatibility.required}+ 的路径`);
+   }
+   const pnpm = ensurePnpm();
+   const env = dshEnv(config, pnpm);
+@@ -886,7 +1021,7 @@
+   const profilePackage = path.join(profileDir, "package.json");
+   if (!fs.existsSync(profilePackage)) {
+     log("正在初始化 DSH Web profile ...");
+-    const dump = runDshSync(entry, ["--profile", "web", "--dump-config"], env, 120000);
++    const dump = runDshSync(entry, ["--profile", "web", "--dump-config"], env, 120000, activeNode(config).bin);
+     if (dump.status !== 0 || !fs.existsSync(profilePackage)) {
+       throw new Error("初始化 DSH profile 失败:\n" + tailText(dump));
+     }
+@@ -913,14 +1048,42 @@
      log("备份 profile 失败: " + error.message);
    }
    const preset = options.plugins === false ? { plugins: [] } : loadPreset();
@@ -342,15 +532,40 @@ diff -ruN a/dsh-console.js b/dsh-console.js
 +    log(`安装插件 ${plugin.label || spec} ...`);
      const before = new Set(Object.keys(readProfileDependencies(profileDir)));
 -    let added = runDshSync(entry, ["plugin", "--profile", "web", "add", plugin.spec], env, 600000);
-+    let added = runDshSync(entry, ["plugin", "--profile", "web", "add", spec], env, 600000);
++    let added = runDshSync(entry, ["plugin", "--profile", "web", "add", spec], env, 600000, activeNode(config).bin);
      if (added.status !== 0) {
        log("  重试一次 ...");
 -      added = runDshSync(entry, ["plugin", "--profile", "web", "add", plugin.spec], env, 600000);
-+      added = runDshSync(entry, ["plugin", "--profile", "web", "add", spec], env, 600000);
++      added = runDshSync(entry, ["plugin", "--profile", "web", "add", spec], env, 600000, activeNode(config).bin);
      }
      if (added.status !== 0) {
        result.failed.push({ spec: plugin.spec, error: tailText(added) });
-@@ -1140,6 +1240,9 @@
+@@ -1008,7 +1171,7 @@
+     const pnpm = ensurePnpm();
+     const env = dshEnv(config, pnpm);
+     const entry = resolveDshEntry(config);
+-    const result = runDshSync(entry, ["plugin", "--profile", "web", "update"], env, 600000);
++    const result = runDshSync(entry, ["plugin", "--profile", "web", "update"], env, 600000, activeNode(config).bin);
+     if (result.status !== 0) throw new Error(tailText(result));
+     writeJson(PLUGIN_STATE, { running: false, done: true, at: Date.now() });
+     log("插件更新完成");
+@@ -1020,12 +1183,14 @@
+ 
+ function diagnostics(config) {
+   const detected = detectDsh(config);
+-  const compatibility = nodeCompatibility(detected.version);
++  const node = activeNode(config);
++  const compatibility = nodeCompatibility(detected.version, node.version);
+   const owner = portOwner(config.port);
+   const plugins = readPlugins(config);
+   return {
+     version: VERSION,
+     node: process.version,
++    nodeRuntime: { path: node.bin, version: node.version },
+     platform: process.platform,
+     home: HOME,
+     configFile: CONFIG_FILE,
+@@ -1140,6 +1305,9 @@
      upstream.once("data", () => {
        upstreamData = true;
      });
@@ -360,7 +575,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      upstream.on("error", (error) => {
        log(`代理上游错误: ${error.message}`);
        if (!connected || !upstreamData) {
-@@ -1288,19 +1391,10 @@
+@@ -1288,19 +1456,10 @@
    return crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
  }
  
@@ -383,7 +598,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
  }
  
  function sendJson(res, code, payload) {
-@@ -1316,24 +1410,38 @@
+@@ -1316,24 +1475,38 @@
  function readBody(req) {
    return new Promise((resolve, reject) => {
      let size = 0;
@@ -426,7 +641,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    });
  }
  
-@@ -1348,46 +1456,59 @@
+@@ -1348,46 +1521,59 @@
  
  function applyConfig(config, body) {
    const previous = { host: config.host, port: config.port };
@@ -514,7 +729,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    return {
      config: publicConfig(config),
      needsRestart: previous.host !== config.host || previous.port !== config.port,
-@@ -1501,6 +1622,7 @@
+@@ -1501,6 +1687,7 @@
        env: { ...process.env },
      });
      fs.closeSync(fd);
@@ -522,7 +737,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      child.unref();
      writeJson(PLUGIN_STATE, { running: true, pid: child.pid, startedAt: Date.now() });
      sendJson(res, 200, { ok: true, message: "已开始更新插件" });
-@@ -1570,6 +1692,7 @@
+@@ -1570,6 +1757,7 @@
        env: { ...process.env },
      });
      fs.closeSync(fd);
@@ -530,7 +745,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      child.unref();
      writeJson(SETUP_STATE, { running: true, pid: child.pid, startedAt: Date.now() });
      sendJson(res, 200, { ok: true, message: "已开始一键配置，请稍候…" });
-@@ -1605,7 +1728,15 @@
+@@ -1605,7 +1793,15 @@
      const action = String(body.action || "");
      const result = await withOperationLock(async () => {
        if (action === "start") return startProxyAction(config);
@@ -547,7 +762,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
        throw new Error("action 必须为 start / stop");
      });
      sendJson(res, 200, { ...result, proxy: { ...proxyStatus(), ...proxyCertInfo(config) }, status: await getStatus(config) });
-@@ -1617,12 +1748,14 @@
+@@ -1617,16 +1813,28 @@
  function startConsole(config) {
    const server = http.createServer((req, res) => {
      route(req, res, config).catch((error) => {
@@ -564,7 +779,22 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      });
    });
    return new Promise((resolve, reject) => {
-@@ -1648,6 +1781,41 @@
+-    const onError = (error) => reject(error);
++    const onError = (error) => {
++      if (error && error.code === "EADDRINUSE") {
++        reject(new Error(`控制台端口 ${config.consoleHost}:${config.consolePort} 已被占用（可能已经有一个控制台在运行）。换个端口：dsh-console serve --port 3089`));
++        return;
++      }
++      if (error && error.code === "EACCES") {
++        reject(new Error(`没有权限监听 ${config.consoleHost}:${config.consolePort}（1024 以下端口需要管理员权限）`));
++        return;
++      }
++      reject(error);
++    };
+     server.once("error", onError);
+     server.listen(config.consolePort, config.consoleHost, () => {
+       server.removeListener("error", onError);
+@@ -1648,6 +1856,41 @@
      fs.writeFileSync(file, content, "utf8");
      return `已添加开机启动项: ${file}`;
    }
@@ -606,7 +836,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    const unitDir = path.join(os.homedir(), ".config", "systemd", "user");
    fs.mkdirSync(unitDir, { recursive: true });
    const unit = [
-@@ -1657,8 +1825,9 @@
+@@ -1657,8 +1900,9 @@
      "",
      "[Service]",
      "Type=simple",
@@ -618,7 +848,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      "Restart=on-failure",
      "RestartSec=3",
      "",
-@@ -1684,6 +1853,16 @@
+@@ -1684,6 +1928,16 @@
        return "未找到开机启动项";
      }
    }
@@ -635,17 +865,37 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    const unitFile = path.join(os.homedir(), ".config", "systemd", "user", "dsh-console.service");
    spawnSync("systemctl", ["--user", "disable", "--now", "dsh-console.service"], { encoding: "utf8", timeout: 30000 });
    try {
-@@ -1746,7 +1925,7 @@
+@@ -1739,14 +1993,15 @@
+ 
+ function doctorReport(config) {
+   const detected = detectDsh(config);
+-  const compatibility = nodeCompatibility(detected.version);
++  const node = activeNode(config);
++  const compatibility = nodeCompatibility(detected.version, node.version);
+   const npm = findExecutable("npm");
+   const pnpm = pnpmLocalBin() || findExecutable("pnpm");
+   const profileDir = path.join(dshHomeOf(config), "profiles", "web");
    const owner = portOwner(config.port);
    const consoleOwner = portOwner(config.consolePort);
    const checks = [
 -    { name: "Node.js", ok: compatibility.ok, detail: `${process.version}（要求 >= ${compatibility.required}）` },
-+    { name: "Node.js", ok: compatibility.ok, detail: compatibility.unknown ? process.version : `${process.version}（要求 >= ${compatibility.required}）` },
++    { name: "Node.js", ok: compatibility.ok, detail: compatibility.unknown ? `${node.bin}（${node.version}）` : `${node.bin}（${node.version}，要求 >= ${compatibility.required}）` },
      { name: "npm", ok: Boolean(npm), detail: npm || "未找到，请安装 Node.js" },
      { name: "pnpm", ok: true, detail: pnpm || "首次配置时自动安装 9.15.9" },
      { name: "DeepSeek Harness", ok: detected.ok, detail: detected.ok ? detected.version : detected.error },
-@@ -1767,7 +1946,7 @@
-     `Node: ${process.version} (${process.platform})`,
+@@ -1759,32 +2014,51 @@
+ 
+ function doctor(config) {
+   const detected = detectDsh(config);
+-  const compatibility = nodeCompatibility(detected.version);
++  const node = activeNode(config);
++  const compatibility = nodeCompatibility(detected.version, node.version);
+   const owner = portOwner(config.port);
+   const install = installSnapshot();
+   const lines = [
+     `DSH Console ${VERSION}`,
+-    `Node: ${process.version} (${process.platform})`,
++    `Node: ${node.version} (${process.platform}) ${node.bin}`,
      `配置: ${CONFIG_FILE}`,
      detected.ok ? `dsh: ${detected.version} (${detected.path})` : `dsh: 未就绪 — ${detected.error}`,
 -    `Node 要求: >= ${compatibility.required} — ${compatibility.ok ? "满足" : "不满足"}`,
@@ -653,7 +903,51 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      `端口 ${config.port}: ${owner ? `PID ${owner}` : "空闲"}`,
      `安装任务: ${install.running ? "进行中" : "无"}`,
    ];
-@@ -1796,8 +1975,23 @@
+   console.log(lines.join("\n"));
+ }
+ 
++// 默认 20 秒；测试与自建源可以用环境变量调
++const HTTP_TIMEOUT = Number(process.env.DSH_CONSOLE_HTTP_TIMEOUT || 20000);
++
+ function httpRequest(url, handler, redirects) {
+   const client = url.startsWith("https:") ? https : http;
+-  client.get(url, { headers: { "user-agent": "dsh-console/" + VERSION } }, (res) => {
+-    if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirects > 0) {
+-      res.resume();
+-      const next = new URL(res.headers.location, url).toString();
+-      httpRequest(next, handler, redirects - 1);
+-      return;
+-    }
+-    handler(res);
+-  }).on("error", (error) => handler(null, error));
++  let settled = false;
++  const once = (res, error) => {
++    if (settled) return;
++    settled = true;
++    handler(res, error);
++  };
++  const req = client.get(
++    url,
++    { headers: { "user-agent": "dsh-console/" + VERSION }, timeout: HTTP_TIMEOUT },
++    (res) => {
++      if (!settled && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirects > 0) {
++        res.resume();
++        const next = new URL(res.headers.location, url).toString();
++        settled = true;
++        httpRequest(next, handler, redirects - 1);
++        return;
++      }
++      once(res);
++    },
++  );
++  // 原来没有任何超时：发布源只要挂着不回包，checkForUpdate 的 Promise 永远不结束，
++  // updateBusy 一直为 true，之后的自动/手动检查全部被挡在门外，界面上"上次检查"再也不动。
++  req.on("timeout", () => req.destroy(new Error(`请求超时（${Math.round(HTTP_TIMEOUT / 1000)} 秒）`)));
++  req.on("error", (error) => once(null, error));
+ }
+ 
+ function httpGetText(url, redirects) {
+@@ -1796,8 +2070,23 @@
          return reject(new Error("HTTP " + (res ? res.statusCode : "?")));
        }
        const chunks = [];
@@ -679,7 +973,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      }, redirects === undefined ? 5 : redirects);
    });
  }
-@@ -1810,10 +2004,30 @@
+@@ -1810,10 +2099,30 @@
          if (res) res.resume();
          return reject(new Error("HTTP " + (res ? res.statusCode : "?")));
        }
@@ -712,7 +1006,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      }, redirects === undefined ? 5 : redirects);
    });
  }
-@@ -1856,6 +2070,8 @@
+@@ -1856,6 +2165,8 @@
      checkedAt: state.checkedAt || 0,
      lastError: state.lastError || "",
      appliedAt: state.appliedAt || 0,
@@ -721,7 +1015,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      backupVersion: backup.version || "",
      backupAt: backup.at || 0,
    };
-@@ -1887,6 +2103,70 @@
+@@ -1887,6 +2198,70 @@
    });
  }
  
@@ -792,7 +1086,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
  async function performUpdate(config, release, tag) {
    const assets = release.assets || [];
    const asset = assets.find((item) => /dsh-console-.*\.tar\.gz$/.test(item.name || ""));
-@@ -1906,23 +2186,28 @@
+@@ -1906,23 +2281,28 @@
    }
    if (!downloaded) throw new Error("下载更新包失败");
    const sumsAsset = assets.find((item) => /SHA256SUMS$/.test(item.name || ""));
@@ -832,7 +1126,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    const roots = fs.readdirSync(stage).map((name) => path.join(stage, name)).filter((dir) => fs.existsSync(path.join(dir, "dsh-console.js")));
    if (!roots.length) throw new Error("更新包结构不正确");
    const appDir = __dirname;
-@@ -1943,12 +2228,13 @@
+@@ -1943,12 +2323,13 @@
    const applyScript = path.join(UPDATE_DIR, "apply.js");
    const restartMode = isSystemdManaged() ? "systemd" : "spawn";
    fs.writeFileSync(applyScript, APPLY_SCRIPT, "utf8");
@@ -847,7 +1141,13 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    child.unref();
    writeUpdateState({ latest: tag, checkedAt: Date.now(), appliedAt: Date.now(), lastError: "" });
    log("应用更新包，控制台即将重启...");
-@@ -1965,6 +2251,11 @@
+@@ -1960,11 +2341,16 @@
+   if (!manual && (setupSnapshot().running || installSnapshot().running)) return updateState();
+   updateBusy = true;
+   try {
+-    const release = JSON.parse(await httpGetText(UPDATE_API));
++    const release = JSON.parse(await withTimeout(httpGetText(UPDATE_API), 30000, "检查更新超时"));
+     const tag = String(release.tag_name || "").replace(/^v/, "");
      if (!tag) throw new Error("更新源返回的版本号无效");
      writeUpdateState({ latest: tag, checkedAt: Date.now(), lastError: "" });
      if (!isNewer(tag, VERSION)) return updateState();
@@ -859,7 +1159,16 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      if ((config.updateMode || "force") !== "force" && !manual) {
        log("发现新版本 " + tag + "，已按“提示后更新”策略等待确认");
        return updateState();
-@@ -1999,13 +2290,20 @@
+@@ -1980,7 +2366,7 @@
+ }
+ 
+ async function applyLatest(config) {
+-  const release = JSON.parse(await httpGetText(UPDATE_API));
++  const release = JSON.parse(await withTimeout(httpGetText(UPDATE_API), 30000, "检查更新超时"));
+   const tag = String(release.tag_name || "").replace(/^v/, "");
+   if (!isNewer(tag, VERSION)) return updateState();
+   await performUpdate(config, release, tag);
+@@ -1999,13 +2385,20 @@
    const restartMode = isSystemdManaged() ? "systemd" : "spawn";
    const applyScript = path.join(UPDATE_DIR, "apply.js");
    fs.writeFileSync(applyScript, APPLY_SCRIPT, "utf8");
@@ -881,7 +1190,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    log("正在回滚到 " + backup.version + "...");
    setTimeout(() => process.exit(restartMode === "systemd" ? 1 : 0), 500);
    return { version: backup.version };
-@@ -2015,19 +2313,38 @@
+@@ -2015,19 +2408,38 @@
  const fs = require("fs");
  const path = require("path");
  const { spawn } = require("child_process");
@@ -926,7 +1235,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
        cwd: appDir, detached: true, stdio: ["ignore", out, out], env: process.env,
      });
      child.on("error", (error) => {
-@@ -2044,27 +2361,31 @@
+@@ -2044,27 +2456,31 @@
  `;
  
  function startWatchdog(config) {
@@ -966,7 +1275,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
        return;
      }
      writeState({ restartAttempts: attempts });
-@@ -2079,8 +2400,14 @@
+@@ -2079,8 +2495,14 @@
  }
  
  async function serve(config, options) {
@@ -983,7 +1292,17 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    const server = await startConsole(config);
    log(`DSH Console ${VERSION}`);
    log(`控制台: http://${config.consoleHost}:${config.consolePort}/?token=${config.token}`);
-@@ -2253,6 +2580,8 @@
+@@ -2209,6 +2631,9 @@
+ 
+ module.exports = {
+   VERSION,
++  CONFIG_FILE,
++  checkForUpdate,
++  updateState,
+   defaultConfig,
+   loadConfig,
+   saveConfig,
+@@ -2253,6 +2678,8 @@
    stopProxyAction,
    isValidHost,
    isValidPort,
@@ -993,8 +1312,8 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    LOG_FILE,
    HOME,
 diff -ruN a/install.ps1 b/install.ps1
---- a/install.ps1	2026-12-11 01:41:04.172896452 +0800
-+++ b/install.ps1	2026-12-11 01:41:04.177896444 +0800
+--- a/install.ps1	2026-12-11 01:46:19.418409656 +0800
++++ b/install.ps1	2026-12-11 01:46:19.423409648 +0800
 @@ -24,13 +24,13 @@
          Copy-Item $Source (Join-Path $Target $File) -Force
      }
@@ -1025,8 +1344,8 @@ diff -ruN a/install.ps1 b/install.ps1
  Write-Host "  2) 新开终端运行: dsh-console"
  Write-Host "  3) 打开终端里打印的带 token 地址"
 diff -ruN a/install.sh b/install.sh
---- a/install.sh	2026-12-11 01:41:04.172896452 +0800
-+++ b/install.sh	2026-12-11 01:41:04.177896444 +0800
+--- a/install.sh	2026-12-11 01:46:19.418409656 +0800
++++ b/install.sh	2026-12-11 01:46:19.423409648 +0800
 @@ -21,13 +21,24 @@
  
  say "安装到 $PREFIX"
@@ -1068,8 +1387,8 @@ diff -ruN a/install.sh b/install.sh
  say "  2) 启动控制台: dsh-console"
  say "  3) 打开终端里打印的带 token 地址"
 diff -ruN a/package.json b/package.json
---- a/package.json	2026-12-11 01:41:04.172896452 +0800
-+++ b/package.json	2026-12-11 01:41:04.177896444 +0800
+--- a/package.json	2026-12-11 01:46:19.418409656 +0800
++++ b/package.json	2026-12-11 01:46:19.423409648 +0800
 @@ -12,7 +12,8 @@
      "bootstrap.sh",
      "bootstrap.ps1",
@@ -1081,8 +1400,8 @@ diff -ruN a/package.json b/package.json
    "engines": {
      "node": ">=18"
 diff -ruN a/presets/plugins.json b/presets/plugins.json
---- a/presets/plugins.json	2026-12-11 01:41:04.173896450 +0800
-+++ b/presets/plugins.json	2026-12-11 01:41:04.177896444 +0800
+--- a/presets/plugins.json	2026-12-11 01:46:19.418409656 +0800
++++ b/presets/plugins.json	2026-12-11 01:46:19.423409648 +0800
 @@ -7,24 +7,29 @@
        "label": "SkillHub 技能市场"
      },
@@ -1124,8 +1443,8 @@ diff -ruN a/presets/plugins.json b/presets/plugins.json
      {
        "spec": "@ebony-vinyl/dsh-our-free-model@3.0.1",
 diff -ruN a/README.md b/README.md
---- a/README.md	2026-12-11 01:41:04.173896450 +0800
-+++ b/README.md	2026-12-11 01:41:04.177896444 +0800
+--- a/README.md	2026-12-11 01:46:19.418409656 +0800
++++ b/README.md	2026-12-11 01:46:19.423409648 +0800
 @@ -8,7 +8,7 @@
  ## 环境要求
  
@@ -1137,8 +1456,8 @@ diff -ruN a/README.md b/README.md
  ## 快速开始
 diff -ruN a/test/console.test.js b/test/console.test.js
 --- a/test/console.test.js	1970-01-01 07:30:00.000000000 +0730
-+++ b/test/console.test.js	2026-12-11 01:41:04.177896444 +0800
-@@ -0,0 +1,803 @@
++++ b/test/console.test.js	2026-12-11 01:46:19.423409648 +0800
+@@ -0,0 +1,949 @@
 +#!/usr/bin/env node
 +/**
 + * DSH Console 测试套件。
@@ -1657,6 +1976,33 @@ diff -ruN a/test/console.test.js b/test/console.test.js
 +    assert.strictEqual(after.proxy.enabled, before.proxy.enabled);
 +  });
 +
++  test("设置里的 Node 路径会真正用于启动 dsh（不是死配置）", async () => {
++    // 造一个假的 node 可执行文件，只会回答 -p process.versions.node
++    const fakeDir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-fakenode-"));
++    const fakeNode = path.join(fakeDir, "node");
++    fs.writeFileSync(fakeNode, "#!/bin/sh\ncase \"$2\" in process.versions.node) echo 24.9.0 ;; *) exit 1 ;; esac\n");
++    fs.chmodSync(fakeNode, 0o755);
++    try {
++      const saved = await request("/api/config", { headers: auth() });
++      const previous = saved.body.config.nodePath;
++      await request("/api/config", {
++        method: "POST",
++        headers: { ...auth(), "content-type": "application/json" },
++        raw: JSON.stringify({ nodePath: fakeNode }),
++      });
++      const res = await request("/api/status", { headers: auth() });
++      assert.strictEqual(res.body.status.nodePath, fakeNode);
++      assert.strictEqual(res.body.status.nodeVersion, "v24.9.0");
++      await request("/api/config", {
++        method: "POST",
++        headers: { ...auth(), "content-type": "application/json" },
++        raw: JSON.stringify({ nodePath: previous || "" }),
++      });
++    } finally {
++      fs.rmSync(fakeDir, { recursive: true, force: true });
++    }
++  });
++
 +  test("停止反代会把 enabled 落盘为 false，重启后不会自己爬起来", async () => {
 +    const on = await request("/api/config", {
 +      method: "POST",
@@ -1942,9 +2288,128 @@ diff -ruN a/test/console.test.js b/test/console.test.js
 +    assert.ok(logs.includes("callback"), "没有触发回调");
 +  });
 +});
++
++describe("配置文件损坏可恢复", () => {
++  function withHome(fn) {
++    const home = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-home-"));
++    const previous = process.env.DSH_CONSOLE_HOME;
++    process.env.DSH_CONSOLE_HOME = home;
++    // HOME 等常量在模块加载时就定了，这里直接改模块内路径变量不可行，
++    // 所以用子进程跑：命令行能重新解析环境变量。
++    const script = path.join(home, "run.js");
++    fs.writeFileSync(
++      script,
++      `
++const console_ = require(${JSON.stringify(path.join(APP, "dsh-console.js"))});
++${fn}
++`,
++    );
++    const result = spawnSync(process.execPath, [script], {
++      encoding: "utf8",
++      env: { ...process.env, DSH_CONSOLE_HOME: home },
++      timeout: 30000,
++    });
++    process.env.DSH_CONSOLE_HOME = previous;
++    return { home, result };
++  }
++
++  test("config.json 被写坏时从 .bak 恢复 token", () => {
++    const { home, result } = withHome(`
++const fs = require("fs");
++const path = require("path");
++const cfg = console_.loadConfig();
++cfg.port = 3999;
++console_.saveConfig(cfg);
++const first = cfg.token;
++fs.writeFileSync(console_.CONFIG_FILE, '{"token": "trunc');
++const again = console_.loadConfig();
++if (again.token !== first) { console.error("token 丢了:", again.token, first); process.exit(1); }
++if (again.port !== 3999) { console.error("设置丢了:", again.port); process.exit(1); }
++console.log("OK");
++`);
++    assert.strictEqual(result.status, 0, result.stderr);
++    assert.match(result.stdout, /OK/);
++    fs.rmSync(home, { recursive: true, force: true });
++  });
++
++  test("写入是原子替换，不会留下半截 JSON", () => {
++    const { home, result } = withHome(`
++const fs = require("fs");
++const cfg = console_.loadConfig();
++console_.saveConfig(cfg);
++const raw = fs.readFileSync(console_.CONFIG_FILE, "utf8");
++JSON.parse(raw);
++if (fs.existsSync(console_.CONFIG_FILE + ".tmp")) { console.error("残留 tmp"); process.exit(1); }
++console.log("OK");
++`);
++    assert.strictEqual(result.status, 0, result.stderr);
++    assert.match(result.stdout, /OK/);
++    fs.rmSync(home, { recursive: true, force: true });
++  });
++});
++
++describe("更新检查不会永久卡住", () => {
++  test("发布源只建连不回包时，20 秒内失败并释放 updateBusy", () => {
++    const net = require("net");
++    const home = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-hang-"));
++    const script = path.join(home, "hang.js");
++    fs.writeFileSync(
++      script,
++      `
++const net = require("net");
++const server = net.createServer(() => {});
++server.listen(0, "127.0.0.1", async () => {
++  // 必须在 require 主程序之前设好：UPDATE_API 是在模块加载时算出来的常量
++  process.env.DSH_CONSOLE_UPDATE_API = "http://127.0.0.1:" + server.address().port + "/latest";
++  const console_ = require(${JSON.stringify(path.join(APP, "dsh-console.js"))});
++  const config = console_.loadConfig();
++  const started = Date.now();
++  await console_.checkForUpdate(config, true);
++  const state = console_.updateState();
++  const firstDone = Date.now() - started;
++  // 第二次必须立刻进入，而不是被 updateBusy 永久挡住
++  const secondStarted = Date.now();
++  await console_.checkForUpdate(config, true);
++  const secondDone = Date.now() - secondStarted;
++  server.close();
++  console.log(JSON.stringify({ firstDone, secondDone, error: state.lastError }));
++  process.exit(0);
++});
++`,
++    );
++    const childEnv = { ...process.env, DSH_CONSOLE_HOME: home, DSH_CONSOLE_HTTP_TIMEOUT: "1500" };
++    delete childEnv.DSH_CONSOLE_DISABLE_UPDATE; // 测试套件全局关掉了自动更新，这里要真跑一次
++    const result = spawnSync(process.execPath, [script], { encoding: "utf8", timeout: 60000, env: childEnv });
++    fs.rmSync(home, { recursive: true, force: true });
++    assert.strictEqual(result.status, 0, result.stderr);
++    const info = JSON.parse(result.stdout.trim().split("\n").pop());
++    assert.ok(info.firstDone < 10000, "第一次检查没有超时返回");
++    assert.ok(info.secondDone < 10000, "第二次被 updateBusy 挡住了");
++    assert.match(info.error, /超时/);
++  });
++});
++
++describe("控制台端口占用", () => {
++  test("端口被占用时给出中文提示而不是原始 EADDRINUSE", async () => {
++    const blocker = http.createServer(() => {});
++    await new Promise((resolve) => blocker.listen(0, "127.0.0.1", resolve));
++    const config = console_.loadConfig();
++    config.consoleHost = "127.0.0.1";
++    config.consolePort = blocker.address().port;
++    try {
++      await console_.startConsole(config);
++      assert.fail("应当失败");
++    } catch (error) {
++      assert.match(error.message, /已被占用/);
++      assert.match(error.message, /--port/);
++    } finally {
++      await new Promise((resolve) => blocker.close(resolve));
++    }
++  });
++});
 diff -ruN a/ui.html b/ui.html
---- a/ui.html	2026-12-11 01:41:04.173896450 +0800
-+++ b/ui.html	2026-12-11 01:41:04.177896444 +0800
+--- a/ui.html	2026-12-11 01:46:19.418409656 +0800
++++ b/ui.html	2026-12-11 01:46:19.423409648 +0800
 @@ -707,7 +707,14 @@
    "use strict";
  
@@ -1973,8 +2438,8 @@ diff -ruN a/ui.html b/ui.html
      return withBusy(button, function () {
        return api("/api/config", { method: "POST", body: proxyBody() })
 diff -ruN a/uninstall.ps1 b/uninstall.ps1
---- a/uninstall.ps1	2026-12-11 01:41:04.173896450 +0800
-+++ b/uninstall.ps1	2026-12-11 01:41:04.177896444 +0800
+--- a/uninstall.ps1	2026-12-11 01:46:19.418409656 +0800
++++ b/uninstall.ps1	2026-12-11 01:46:19.423409648 +0800
 @@ -7,9 +7,12 @@
  }
  
@@ -1992,8 +2457,8 @@ diff -ruN a/uninstall.ps1 b/uninstall.ps1
  
  if (Test-Path $Target) {
 diff -ruN a/uninstall.sh b/uninstall.sh
---- a/uninstall.sh	2026-12-11 01:41:04.173896450 +0800
-+++ b/uninstall.sh	2026-12-11 01:41:04.177896444 +0800
+--- a/uninstall.sh	2026-12-11 01:46:19.418409656 +0800
++++ b/uninstall.sh	2026-12-11 01:46:19.423409648 +0800
 @@ -4,10 +4,49 @@
  
  PREFIX="${DSH_CONSOLE_PREFIX:-$HOME/.local/share/dsh-console}"

@@ -506,3 +506,58 @@ node:events:497  Error: spawn dsh-no-such-xyz ENOENT   ← 退出码 1
 - `apply.js` 用 `cpSync(force)` 覆盖，不会删除新版本里已移除的文件（与 `install.sh` 同类问题，但更新包结构稳定，暂不动）。
 - 反代仍固定连 `127.0.0.1`，dsh 只监听 `::1` 时不通。
 - 预设插件从本地缓存 tarball 安装，profile 里记的是 `file:` 路径；清空 `~/.dsh-console/plugin-cache` 后重新安装会失败，需要重新走一键配置。属于已知限制，记在文档里而不是悄悄改行为。
+
+## 十五、第六轮复查（1.6.7）
+
+这一轮有两类问题：界面上给了开关但代码里没接线，以及"平时不出事、出事就丢一大片"的持久化。
+
+### 15.1 "Node 路径"是死配置
+
+`resolveNodePath()` 在源码里存在，`grep` 全文件只有它自己的定义、参数校验和写入配置三处，**没有任何调用点**。意味着：
+
+- dsh 永远用控制台自己的 `process.execPath` 启动，设置里填的路径毫无作用；
+- `nodeCompatibility()` 固定拿 `process.version` 判断，用户把路径指到 Node 24.9 之后，界面照样报"需要 24.9+"，而且启动还会被 `startDsh()` 里的版本检查拦下。
+
+实测（改动前）：控制台跑在 v22.23.4，`nodePath` 设为 v24.9 的二进制，`/api/status` 仍返回 `nodeVersion: v22.23.4`。
+
+修复后同一操作返回 `v24.9.0` 且 `nodePath` 指向配置值。接线点包括：`dshCommand()`（启动和 `--version` 探测）、`runDshSync()`（`--dump-config` 与插件安装）、`dshEnv()` 的 `PATH`、以及所有兼容性判断。新增 `activeNode()` 统一取"真正要用的 node 可执行文件 + 版本"。
+
+### 15.2 config.json 写一半就全没了
+
+`writeJson()` 是 `fs.writeFileSync(file, text)` 直接覆盖。这个文件里装着 token、端口、反代密码哈希、各项开关。写到一半被杀（更新重启、OOM、断电），文件就是半截 JSON：
+
+- `loadConfig()` 解析失败 → 静默回退默认值；
+- token 重新生成 → 用户浏览器里存的所有链接失效；
+- 反代、端口、包路径配置一起消失。
+
+修复：`openSync(tmp) → write → fsync → close → rename`，rename 是原子操作，读到的永远是完整文件；随后同步一份 `config.json.bak`，主文件解析失败时自动恢复。
+
+测试：子进程里写入配置 → 把主文件改成 `{"token": "trunc` → 重新 `loadConfig()`，断言 token 和端口都还在。
+
+### 15.3 更新检查没有超时 → 永久锁死
+
+`httpRequest()` 只有重定向处理，没有 socket 超时。发布源（Gitee API 或自建）只要接受连接却不回包：
+
+1. `httpGetText()` 的 Promise 永不 settle；
+2. `checkForUpdate()` 的 `finally` 永远不执行，`updateBusy` 一直是 `true`；
+3. 之后所有 `checkForUpdate` 调用在函数第一行就 `return updateState()`，包括用户手动点的"检查更新"——表现为按钮点了没反应、"上次检查"时间再也不变。
+
+修复：请求带 20 秒 socket 超时（`DSH_CONSOLE_HTTP_TIMEOUT` 可调），外层再加 30 秒 `withTimeout` 兜底，重定向时保证 handler 只被调用一次。
+
+实测：`net.createServer(() => {})` 建一个永不回包的服务器，`checkForUpdate` 20 秒后返回 "请求超时（20 秒）"，第二次调用 1.5 秒内（用 1.5s 超时参数）正常进入而不是被锁挡住。
+
+> 顺带一提：写这条测试时踩了个坑——测试套件全局设了 `DSH_CONSOLE_DISABLE_UPDATE=1`，子进程继承了它，导致 `checkForUpdate` 第一行就返回，测试假通过（47ms 就"完成"了）。已改为在子进程环境里删掉该变量。
+
+### 15.4 端口占用报原始错误
+
+`startConsole()` 直接把 `server.listen` 的错误往外抛，用户看到的是 `listen EADDRINUSE: address already in use 127.0.0.1:3088`。改成中文提示并给出换端口的命令；`EACCES` 单独提示权限问题。
+
+### 15.5 测试与冒烟
+
+用例 70 → 75。冒烟：1.6.7 的 tar 包解到干净目录，`serve --port 3111` 起来，`/api/status` 返回 `ok: true`、版本 1.6.7，配置目录里正常出现 `config.json` 与 `config.json.bak`。
+
+### 15.6 仍已知未修
+
+- 反代固定连 `127.0.0.1`，dsh 监听 `::1` 时不通（需要在设置里加"上游地址"）。
+- `apply.js` 覆盖时不删除新版本已移除的文件。
+- 插件从本地缓存 tarball 安装，profile 里记的是 `file:` 路径，清缓存后需重新一键配置。
