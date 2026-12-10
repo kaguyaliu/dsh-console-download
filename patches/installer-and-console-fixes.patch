@@ -1,6 +1,6 @@
 diff -ruN a/bootstrap.ps1 b/bootstrap.ps1
---- a/bootstrap.ps1	2026-12-11 01:33:52.592562620 +0800
-+++ b/bootstrap.ps1	2026-12-11 01:33:52.598562611 +0800
+--- a/bootstrap.ps1	2026-12-11 01:37:25.295234297 +0800
++++ b/bootstrap.ps1	2026-12-11 01:37:25.299234290 +0800
 @@ -57,7 +57,10 @@
          if ($Actual -ne $Expected.ToLower()) { throw "Node.js 安装包 SHA256 校验失败" }
          Write-Host "[bootstrap] SHA256 校验通过"
@@ -14,13 +14,24 @@ diff -ruN a/bootstrap.ps1 b/bootstrap.ps1
  
      if (Test-Path $Dest) { Remove-Item $Dest -Recurse -Force }
 diff -ruN a/bootstrap.sh b/bootstrap.sh
---- a/bootstrap.sh	2026-12-11 01:33:52.592562620 +0800
-+++ b/bootstrap.sh	2026-12-11 01:33:52.598562611 +0800
-@@ -39,19 +39,53 @@
+--- a/bootstrap.sh	2026-12-11 01:37:25.295234297 +0800
++++ b/bootstrap.sh	2026-12-11 01:37:25.299234290 +0800
+@@ -37,21 +37,63 @@
+     aarch64|arm64) NODE_ARCH="arm64" ;;
+     *) fail "不支持的 CPU 架构: $ARCH" ;;
    esac
++  # 平台必须跟着 uname -s 走。写死 linux 会让 macOS 下载到 Linux 的 ELF 二进制，
++  # 解压“成功”但执行时报 cannot execute binary file，报错信息还指向 Node 版本。
++  OS=$(uname -s)
++  case "$OS" in
++    Linux) NODE_OS="linux" ;;
++    Darwin) NODE_OS="darwin" ;;
++    *) fail "不支持的系统: $OS" ;;
++  esac
    NODE_VERSION="v24.9.0"
-   NODE_DIR="$HOME/.local/share/dsh-node/node-$NODE_VERSION-linux-$NODE_ARCH"
-+  NODE_NAME="node-$NODE_VERSION-linux-$NODE_ARCH.tar.xz"
+-  NODE_DIR="$HOME/.local/share/dsh-node/node-$NODE_VERSION-linux-$NODE_ARCH"
++  NODE_DIR="$HOME/.local/share/dsh-node/node-$NODE_VERSION-$NODE_OS-$NODE_ARCH"
++  NODE_NAME="node-$NODE_VERSION-$NODE_OS-$NODE_ARCH.tar.xz"
    if [ ! -x "$NODE_DIR/bin/node" ]; then
 -    URL="https://nodejs.org/dist/$NODE_VERSION/node-$NODE_VERSION-linux-$NODE_ARCH.tar.xz"
      mkdir -p "$HOME/.local/share/dsh-node"
@@ -40,7 +51,7 @@ diff -ruN a/bootstrap.sh b/bootstrap.sh
 +      fi
 +      say "该源不可用，尝试下一个..."
 +    done
-+    [ "$OK" -eq 1 ] || fail "下载 Node.js 失败，四个源都不可用。请手动安装 Node.js 24.9+"
++    [ "$OK" -eq 1 ] || fail "下载 Node.js 失败，所有源都不可用。请手动安装 Node.js 24.9+"
 +    [ -s "$TMP" ] || fail "下载的 Node.js 包为空"
 +
 +    # 校验 SHA256，拿不到校验值就拒绝——不允许静默跳过
@@ -77,8 +88,8 @@ diff -ruN a/bootstrap.sh b/bootstrap.sh
    NODE_BIN="$NODE_DIR/bin"
    say "已准备 Node.js $NODE_VERSION"
 diff -ruN a/dsh-console.js b/dsh-console.js
---- a/dsh-console.js	2026-12-11 01:33:52.594562617 +0800
-+++ b/dsh-console.js	2026-12-11 01:33:52.600562608 +0800
+--- a/dsh-console.js	2026-12-11 01:37:25.296234295 +0800
++++ b/dsh-console.js	2026-12-11 01:37:25.301234287 +0800
 @@ -34,6 +34,12 @@
  const UPDATE_DIR = path.join(HOME, "update");
  const UPDATE_STATE_FILE = path.join(HOME, "update-state.json");
@@ -318,7 +329,50 @@ diff -ruN a/dsh-console.js b/dsh-console.js
  }
  
  function sendJson(res, code, payload) {
-@@ -1348,45 +1425,56 @@
+@@ -1316,24 +1393,38 @@
+ function readBody(req) {
+   return new Promise((resolve, reject) => {
+     let size = 0;
++    let settled = false;
+     const chunks = [];
++    const fail = (error) => {
++      if (settled) return;
++      settled = true;
++      reject(error);
++    };
+     req.on("data", (chunk) => {
++      if (settled) return;
+       size += chunk.length;
+       if (size > 1024 * 1024) {
+-        reject(new Error("请求体过大"));
+-        req.destroy();
++        const error = new Error("请求体过大");
++        error.statusCode = 413;
++        fail(error);
+         return;
+       }
+       chunks.push(chunk);
+     });
+     req.on("end", () => {
++      if (settled) return;
++      settled = true;
+       try {
+         resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {});
+       } catch {
+-        reject(new Error("JSON 解析失败"));
++        const error = new Error("JSON 解析失败");
++        error.statusCode = 400;
++        reject(error);
+       }
+     });
+-    req.on("error", reject);
++    // 客户端中途断开时 end 不会触发，旧实现会让这个 Promise 永远挂着（每次断连泄漏一份 handler）
++    req.on("close", () => fail(new Error("请求体未接收完整")));
++    req.on("error", fail);
+   });
+ }
+ 
+@@ -1348,45 +1439,56 @@
  
  function applyConfig(config, body) {
    const previous = { host: config.host, port: config.port };
@@ -403,7 +457,41 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    saveConfig(config);
    return {
      config: publicConfig(config),
-@@ -1657,8 +1745,9 @@
+@@ -1605,7 +1707,15 @@
+     const action = String(body.action || "");
+     const result = await withOperationLock(async () => {
+       if (action === "start") return startProxyAction(config);
+-      if (action === "stop") return stopProxyAction();
++      if (action === "stop") {
++        const stopped = await stopProxyAction();
++        // 只停进程不改配置：控制台重启时 config.proxy.enabled 仍为 true，反代会自己爬起来
++        if (config.proxy.enabled) {
++          config.proxy.enabled = false;
++          saveConfig(config);
++        }
++        return stopped;
++      }
+       throw new Error("action 必须为 start / stop");
+     });
+     sendJson(res, 200, { ...result, proxy: { ...proxyStatus(), ...proxyCertInfo(config) }, status: await getStatus(config) });
+@@ -1617,12 +1727,14 @@
+ function startConsole(config) {
+   const server = http.createServer((req, res) => {
+     route(req, res, config).catch((error) => {
++      const code = error && error.statusCode ? error.statusCode : 500;
+       try {
+-        sendJson(res, 500, { ok: false, message: error.message });
++        sendJson(res, code, { ok: false, message: error.message });
+       } catch {
+-        res.writeHead(500);
++        res.writeHead(code);
+         res.end();
+       }
++      if (code === 413) req.destroy();
+     });
+   });
+   return new Promise((resolve, reject) => {
+@@ -1657,8 +1769,9 @@
      "",
      "[Service]",
      "Type=simple",
@@ -415,7 +503,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      "Restart=on-failure",
      "RestartSec=3",
      "",
-@@ -1746,7 +1835,7 @@
+@@ -1746,7 +1859,7 @@
    const owner = portOwner(config.port);
    const consoleOwner = portOwner(config.consolePort);
    const checks = [
@@ -424,7 +512,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      { name: "npm", ok: Boolean(npm), detail: npm || "未找到，请安装 Node.js" },
      { name: "pnpm", ok: true, detail: pnpm || "首次配置时自动安装 9.15.9" },
      { name: "DeepSeek Harness", ok: detected.ok, detail: detected.ok ? detected.version : detected.error },
-@@ -1767,7 +1856,7 @@
+@@ -1767,7 +1880,7 @@
      `Node: ${process.version} (${process.platform})`,
      `配置: ${CONFIG_FILE}`,
      detected.ok ? `dsh: ${detected.version} (${detected.path})` : `dsh: 未就绪 — ${detected.error}`,
@@ -433,7 +521,66 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      `端口 ${config.port}: ${owner ? `PID ${owner}` : "空闲"}`,
      `安装任务: ${install.running ? "进行中" : "无"}`,
    ];
-@@ -1856,6 +1945,8 @@
+@@ -1796,8 +1909,23 @@
+         return reject(new Error("HTTP " + (res ? res.statusCode : "?")));
+       }
+       const chunks = [];
+-      res.on("data", (chunk) => chunks.push(chunk));
+-      res.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
++      let size = 0;
++      let tooBig = false;
++      res.on("data", (chunk) => {
++        size += chunk.length;
++        if (size > 2 * 1024 * 1024) {
++          tooBig = true;
++          res.destroy();
++          return;
++        }
++        chunks.push(chunk);
++      });
++      res.on("end", () => {
++        if (tooBig) return reject(new Error("响应过大，已中止下载"));
++        resolve(Buffer.concat(chunks).toString("utf8"));
++      });
++      res.on("error", reject);
++      res.on("aborted", () => reject(new Error("响应被中断")));
+     }, redirects === undefined ? 5 : redirects);
+   });
+ }
+@@ -1810,10 +1938,30 @@
+         if (res) res.resume();
+         return reject(new Error("HTTP " + (res ? res.statusCode : "?")));
+       }
++      const limit = 200 * 1024 * 1024;
++      let size = 0;
++      let failed = false;
+       const out = fs.createWriteStream(file);
++      const abort = (error) => {
++        if (failed) return;
++        failed = true;
++        res.unpipe(out);
++        res.destroy();
++        out.destroy();
++        fs.promises.unlink(file).catch(() => {}).finally(() => reject(error));
++      };
++      res.on("data", (chunk) => {
++        size += chunk.length;
++        if (size > limit) abort(new Error("更新包过大（超过 200MB）"));
++      });
++      res.on("error", abort);
++      res.on("aborted", () => abort(new Error("下载被中断")));
++      out.on("error", abort);
++      out.on("finish", () => {
++        if (failed) return;
++        out.close(() => resolve(file));
++      });
+       res.pipe(out);
+-      out.on("finish", () => out.close(() => resolve(file)));
+-      out.on("error", reject);
+     }, redirects === undefined ? 5 : redirects);
+   });
+ }
+@@ -1856,6 +2004,8 @@
      checkedAt: state.checkedAt || 0,
      lastError: state.lastError || "",
      appliedAt: state.appliedAt || 0,
@@ -442,7 +589,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      backupVersion: backup.version || "",
      backupAt: backup.at || 0,
    };
-@@ -1887,6 +1978,55 @@
+@@ -1887,6 +2037,55 @@
    });
  }
  
@@ -498,7 +645,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
  async function performUpdate(config, release, tag) {
    const assets = release.assets || [];
    const asset = assets.find((item) => /dsh-console-.*\.tar\.gz$/.test(item.name || ""));
-@@ -1906,23 +2046,28 @@
+@@ -1906,23 +2105,28 @@
    }
    if (!downloaded) throw new Error("下载更新包失败");
    const sumsAsset = assets.find((item) => /SHA256SUMS$/.test(item.name || ""));
@@ -538,7 +685,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    const roots = fs.readdirSync(stage).map((name) => path.join(stage, name)).filter((dir) => fs.existsSync(path.join(dir, "dsh-console.js")));
    if (!roots.length) throw new Error("更新包结构不正确");
    const appDir = __dirname;
-@@ -1943,7 +2088,7 @@
+@@ -1943,7 +2147,7 @@
    const applyScript = path.join(UPDATE_DIR, "apply.js");
    const restartMode = isSystemdManaged() ? "systemd" : "spawn";
    fs.writeFileSync(applyScript, APPLY_SCRIPT, "utf8");
@@ -547,7 +694,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      detached: true,
      stdio: "ignore",
      cwd: HOME,
-@@ -1965,6 +2110,11 @@
+@@ -1965,6 +2169,11 @@
      if (!tag) throw new Error("更新源返回的版本号无效");
      writeUpdateState({ latest: tag, checkedAt: Date.now(), lastError: "" });
      if (!isNewer(tag, VERSION)) return updateState();
@@ -559,7 +706,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      if ((config.updateMode || "force") !== "force" && !manual) {
        log("发现新版本 " + tag + "，已按“提示后更新”策略等待确认");
        return updateState();
-@@ -1999,13 +2149,19 @@
+@@ -1999,13 +2208,19 @@
    const restartMode = isSystemdManaged() ? "systemd" : "spawn";
    const applyScript = path.join(UPDATE_DIR, "apply.js");
    fs.writeFileSync(applyScript, APPLY_SCRIPT, "utf8");
@@ -580,7 +727,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    log("正在回滚到 " + backup.version + "...");
    setTimeout(() => process.exit(restartMode === "systemd" ? 1 : 0), 500);
    return { version: backup.version };
-@@ -2015,7 +2171,7 @@
+@@ -2015,7 +2230,7 @@
  const fs = require("fs");
  const path = require("path");
  const { spawn } = require("child_process");
@@ -589,7 +736,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
  function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
  (async () => {
    await sleep(1200);
-@@ -2027,7 +2183,7 @@
+@@ -2027,7 +2242,7 @@
    const out = fs.openSync(logFile, "a");
    fs.writeSync(out, "[" + new Date().toISOString() + "] 应用更新到 " + appDir + "\n");
    if (mode === "spawn") {
@@ -598,7 +745,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
        cwd: appDir, detached: true, stdio: ["ignore", out, out], env: process.env,
      });
      child.on("error", (error) => {
-@@ -2079,8 +2235,14 @@
+@@ -2079,8 +2294,14 @@
  }
  
  async function serve(config, options) {
@@ -615,7 +762,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    const server = await startConsole(config);
    log(`DSH Console ${VERSION}`);
    log(`控制台: http://${config.consoleHost}:${config.consolePort}/?token=${config.token}`);
-@@ -2253,6 +2415,8 @@
+@@ -2253,6 +2474,8 @@
    stopProxyAction,
    isValidHost,
    isValidPort,
@@ -625,8 +772,29 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    LOG_FILE,
    HOME,
 diff -ruN a/install.ps1 b/install.ps1
---- a/install.ps1	2026-12-11 01:33:52.594562617 +0800
-+++ b/install.ps1	2026-12-11 01:33:52.600562608 +0800
+--- a/install.ps1	2026-12-11 01:37:25.297234294 +0800
++++ b/install.ps1	2026-12-11 01:37:25.301234287 +0800
+@@ -24,13 +24,13 @@
+         Copy-Item $Source (Join-Path $Target $File) -Force
+     }
+ }
+-$PresetDir = Join-Path $Self "presets"
+-if (Test-Path $PresetDir) {
+-    Copy-Item $PresetDir (Join-Path $Target "presets") -Recurse -Force
+-}
+-$AssetsDir = Join-Path $Self "assets"
+-if (Test-Path $AssetsDir) {
+-    Copy-Item $AssetsDir (Join-Path $Target "assets") -Recurse -Force
++# 先删后拷。Copy-Item -Recurse 到已存在的目录会拷成 presets\presets，升级后插件清单就失效了
++foreach ($Dir in @("presets", "assets")) {
++    $From = Join-Path $Self $Dir
++    if (-not (Test-Path $From)) { continue }
++    $To = Join-Path $Target $Dir
++    if (Test-Path $To) { Remove-Item $To -Recurse -Force }
++    Copy-Item $From $To -Recurse -Force
+ }
+ 
+ $Wrapper = Join-Path $Target "dsh-console.cmd"
 @@ -49,6 +49,6 @@
  
  Write-Host "[dsh-console] 已安装: $Wrapper"
@@ -636,9 +804,41 @@ diff -ruN a/install.ps1 b/install.ps1
  Write-Host "  2) 新开终端运行: dsh-console"
  Write-Host "  3) 打开终端里打印的带 token 地址"
 diff -ruN a/install.sh b/install.sh
---- a/install.sh	2026-12-11 01:33:52.594562617 +0800
-+++ b/install.sh	2026-12-11 01:33:52.600562608 +0800
-@@ -46,6 +46,6 @@
+--- a/install.sh	2026-12-11 01:37:25.297234294 +0800
++++ b/install.sh	2026-12-11 01:37:25.301234287 +0800
+@@ -21,13 +21,24 @@
+ 
+ say "安装到 $PREFIX"
+ mkdir -p "$PREFIX" "$BIN_DIR"
+-cp "$SELF_DIR/dsh-console.js" "$PREFIX/"
+-cp "$SELF_DIR/ui.html" "$PREFIX/"
+-cp "$SELF_DIR/package.json" "$PREFIX/"
+-cp -r "$SELF_DIR/presets" "$PREFIX/"
+-cp -r "$SELF_DIR/assets" "$PREFIX/" 2>/dev/null || true
+-cp "$SELF_DIR/README.md" "$PREFIX/" 2>/dev/null || true
+-cp "$SELF_DIR/LICENSE" "$PREFIX/" 2>/dev/null || true
++
++# 从安装目录里跑安装脚本时（SELF_DIR == PREFIX），cp 会报 are the same file 并因 set -e 中断。
++SELF_REAL=$(CDPATH= cd -- "$SELF_DIR" && pwd -P)
++PREFIX_REAL=$(CDPATH= cd -- "$PREFIX" && pwd -P)
++if [ "$SELF_REAL" = "$PREFIX_REAL" ]; then
++  say "已在安装目录内，跳过复制文件"
++else
++  for f in dsh-console.js ui.html package.json README.md LICENSE; do
++    [ -f "$SELF_DIR/$f" ] && cp "$SELF_DIR/$f" "$PREFIX/$f"
++  done
++  # 目录先清后拷：直接 cp -r 会和旧版本合并，上游删掉的文件会永远留在安装目录里
++  for d in presets assets; do
++    if [ -d "$SELF_DIR/$d" ]; then
++      rm -rf "$PREFIX/$d"
++      cp -r "$SELF_DIR/$d" "$PREFIX/$d"
++    fi
++  done
++fi
+ 
+ cat > "$BIN_DIR/dsh-console" <<EOF
+ #!/bin/sh
+@@ -46,6 +57,6 @@
  fi
  
  say "下一步:"
@@ -647,8 +847,8 @@ diff -ruN a/install.sh b/install.sh
  say "  2) 启动控制台: dsh-console"
  say "  3) 打开终端里打印的带 token 地址"
 diff -ruN a/package.json b/package.json
---- a/package.json	2026-12-11 01:33:52.594562617 +0800
-+++ b/package.json	2026-12-11 01:33:52.600562608 +0800
+--- a/package.json	2026-12-11 01:37:25.297234294 +0800
++++ b/package.json	2026-12-11 01:37:25.301234287 +0800
 @@ -12,7 +12,8 @@
      "bootstrap.sh",
      "bootstrap.ps1",
@@ -660,8 +860,8 @@ diff -ruN a/package.json b/package.json
    "engines": {
      "node": ">=18"
 diff -ruN a/presets/plugins.json b/presets/plugins.json
---- a/presets/plugins.json	2026-12-11 01:33:52.595562616 +0800
-+++ b/presets/plugins.json	2026-12-11 01:33:52.600562608 +0800
+--- a/presets/plugins.json	2026-12-11 01:37:25.297234294 +0800
++++ b/presets/plugins.json	2026-12-11 01:37:25.301234287 +0800
 @@ -7,24 +7,29 @@
        "label": "SkillHub 技能市场"
      },
@@ -703,8 +903,8 @@ diff -ruN a/presets/plugins.json b/presets/plugins.json
      {
        "spec": "@ebony-vinyl/dsh-our-free-model@3.0.1",
 diff -ruN a/README.md b/README.md
---- a/README.md	2026-12-11 01:33:52.595562616 +0800
-+++ b/README.md	2026-12-11 01:33:52.600562608 +0800
+--- a/README.md	2026-12-11 01:37:25.297234294 +0800
++++ b/README.md	2026-12-11 01:37:25.301234287 +0800
 @@ -8,7 +8,7 @@
  ## 环境要求
  
@@ -716,8 +916,8 @@ diff -ruN a/README.md b/README.md
  ## 快速开始
 diff -ruN a/test/console.test.js b/test/console.test.js
 --- a/test/console.test.js	1970-01-01 07:30:00.000000000 +0730
-+++ b/test/console.test.js	2026-12-11 01:33:52.600562608 +0800
-@@ -0,0 +1,627 @@
++++ b/test/console.test.js	2026-12-11 01:37:25.302234286 +0800
+@@ -0,0 +1,684 @@
 +#!/usr/bin/env node
 +/**
 + * DSH Console 测试套件。
@@ -1190,8 +1390,36 @@ diff -ruN a/test/console.test.js b/test/console.test.js
 +      headers: { ...auth(), "content-type": "application/json" },
 +      raw: "not-json",
 +    });
-+    assert.strictEqual(res.status, 500);
++    assert.strictEqual(res.status, 400);
 +    assert.match(res.body.message, /JSON 解析失败/);
++  });
++
++  test("超大请求体返回 413 而不是直接掐断连接", async () => {
++    const res = await request("/api/config", {
++      method: "POST",
++      headers: { ...auth(), "content-type": "application/json" },
++      raw: JSON.stringify({ pad: "x".repeat(1024 * 1024 + 64) }),
++    });
++    assert.strictEqual(res.status, 413);
++    assert.match(res.body.message, /请求体过大/);
++  });
++
++  test("客户端发一半就断开不会拖死控制台", async () => {
++    await new Promise((resolve) => {
++      const req = http.request({
++        host: "127.0.0.1",
++        port,
++        path: "/api/config",
++        method: "POST",
++        headers: { ...auth(), "content-length": "4096" },
++      });
++      req.on("error", () => resolve());
++      req.write('{"a":');
++      setTimeout(() => { req.destroy(); resolve(); }, 90);
++    });
++    const after = await request("/api/status", { headers: auth() });
++    assert.strictEqual(after.status, 200);
++    assert.strictEqual(after.body.ok, true);
 +  });
 +
 +  test("保存配置：非法端口返回错误且不改变状态", async () => {
@@ -1206,6 +1434,23 @@ diff -ruN a/test/console.test.js b/test/console.test.js
 +    const after = (await request("/api/config", { headers: auth() })).body.config;
 +    assert.strictEqual(after.host, before.host);
 +    assert.strictEqual(after.proxy.enabled, before.proxy.enabled);
++  });
++
++  test("停止反代会把 enabled 落盘为 false，重启后不会自己爬起来", async () => {
++    const on = await request("/api/config", {
++      method: "POST",
++      headers: { ...auth(), "content-type": "application/json" },
++      raw: JSON.stringify({ proxy: { enabled: true, port: 30880, password: "pw123456" } }),
++    });
++    assert.strictEqual(on.body.config.proxy.enabled, true);
++    const stop = await request("/api/proxy", {
++      method: "POST",
++      headers: { ...auth(), "content-type": "application/json" },
++      raw: JSON.stringify({ action: "stop" }),
++    });
++    assert.strictEqual(stop.status, 200);
++    const after = await request("/api/config", { headers: auth() });
++    assert.strictEqual(after.body.config.proxy.enabled, false);
 +  });
 +
 +  test("日志接口按行数返回", async () => {
@@ -1334,6 +1579,18 @@ diff -ruN a/test/console.test.js b/test/console.test.js
 +    assert.match(text, /throw/);
 +  });
 +
++  test("bootstrap.sh 按 uname -s 选平台，不在 macOS 下载 Linux 包", () => {
++    const text = fs.readFileSync(path.join(APP, "bootstrap.sh"), "utf8");
++    assert.match(text, /uname -s/);
++    assert.match(text, /darwin/);
++    assert.ok(!/node-\$NODE_VERSION-linux-/.test(text), "仍有写死 linux 的 tarball 名");
++  });
++
++  test("Windows 安装脚本先删目录再复制，避免 presets\\presets", () => {
++    const text = fs.readFileSync(path.join(APP, "install.ps1"), "utf8").replace(/\r/g, "");
++    assert.match(text, /Remove-Item \$To -Recurse -Force/);
++  });
++
 +  test("安装脚本用的是 @latest 而不是裸包名", () => {
 +    for (const file of ["install.sh", "install.ps1"]) {
 +      const text = fs.readFileSync(path.join(APP, file), "utf8");
@@ -1347,8 +1604,8 @@ diff -ruN a/test/console.test.js b/test/console.test.js
 +});
 \ No newline at end of file
 diff -ruN a/ui.html b/ui.html
---- a/ui.html	2026-12-11 01:33:52.595562616 +0800
-+++ b/ui.html	2026-12-11 01:33:52.600562608 +0800
+--- a/ui.html	2026-12-11 01:37:25.297234294 +0800
++++ b/ui.html	2026-12-11 01:37:25.302234286 +0800
 @@ -707,7 +707,14 @@
    "use strict";
  
@@ -1365,9 +1622,39 @@ diff -ruN a/ui.html b/ui.html
    var $ = function (id) { return document.getElementById(id); };
    var state = { status: null, config: null, proxy: null, page: "service", logsTimer: null, pluginTimer: null };
  
+@@ -1327,6 +1334,10 @@
+     if (action === "start") {
+       $("px-enabled").checked = true;
+       updateProxyButtons();
++    } else if (action === "stop") {
++      // 停止时如果还把“启用”勾着，proxyBody() 会把 enabled=true 写回配置，等于停了个寂寞
++      $("px-enabled").checked = false;
++      updateProxyButtons();
+     }
+     return withBusy(button, function () {
+       return api("/api/config", { method: "POST", body: proxyBody() })
+diff -ruN a/uninstall.ps1 b/uninstall.ps1
+--- a/uninstall.ps1	2026-12-11 01:37:25.297234294 +0800
++++ b/uninstall.ps1	2026-12-11 01:37:25.302234286 +0800
+@@ -7,9 +7,12 @@
+ }
+ 
+ $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
+-if ($UserPath -like "*$Target*") {
+-    $NewPath = ($UserPath.Split(";") | Where-Object { $_ -and $_ -ne $Target }) -join ";"
+-    [Environment]::SetEnvironmentVariable("Path", $NewPath, "User")
++if ($UserPath) {
++    $NewPath = (($UserPath.Split(";") | Where-Object { $_ -and $_.TrimEnd("\") -ne $Target.TrimEnd("\") }) -join ";")
++    if ($NewPath -ne $UserPath) {
++        # 清空用户 PATH 会让新开的终端连 cmd 都找不到，至少要保留系统 PATH 的语义
++        [Environment]::SetEnvironmentVariable("Path", $NewPath, "User")
++    }
+ }
+ 
+ if (Test-Path $Target) {
 diff -ruN a/uninstall.sh b/uninstall.sh
---- a/uninstall.sh	2026-12-11 01:33:52.595562616 +0800
-+++ b/uninstall.sh	2026-12-11 01:33:52.600562608 +0800
+--- a/uninstall.sh	2026-12-11 01:37:25.297234294 +0800
++++ b/uninstall.sh	2026-12-11 01:37:25.302234286 +0800
 @@ -4,10 +4,49 @@
  
  PREFIX="${DSH_CONSOLE_PREFIX:-$HOME/.local/share/dsh-console}"

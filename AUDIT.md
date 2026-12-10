@@ -393,3 +393,55 @@ patch -p1 < patches/installer-and-console-fixes.patch
 代码里已无待修项。剩下的只有发布流程上的顺序要求：新包必须用同一把私钥签名，否则老客户端会拒绝更新。
 
 代码签名证书（Authenticode）优先级最低——清单签名已经覆盖了最危险的攻击面，exe 签名只影响首次安装的观感。
+## 十三、第四轮复查（1.6.5）
+
+这一轮换了打法：不再只读代码判断逻辑，而是真去跑脚本、真去发坏请求，看它怎么坏。
+
+### 13.1 安装脚本的升级路径
+
+前几轮只验证了"全新安装能装上"，没验证"再装一次"。实测两个平台的第二次安装都有问题：
+
+| 场景 | 现象 | 结论 |
+| --- | --- | --- |
+| macOS 首次安装 | 下载到 linux-x64 的 Node 包，解压正常但执行报 `cannot execute binary file`，最终提示"Node.js 版本过低 v0" | 包名写死 `-linux-`，改为跟随 `uname -s` |
+| Windows 二次安装 | `Copy-Item -Recurse` 拷进已存在的目录，生成 `presets\presets\`，插件页为空 | 改为先 `Remove-Item` 再拷 |
+| Linux 二次安装 | `cp -r presets` 是合并语义，上游删掉的预设文件永久残留 | 改为先 `rm -rf` 再拷 |
+| 在安装目录内跑 `install.sh` | `cp: are the same file` + `set -e` → 安装中断 | 检测同目录后跳过复制 |
+
+实测方式：把 `install.sh` 跑两遍到同一个临时前缀，并在中间手动塞一个 `presets/old-preset.json`，确认第二遍后该文件消失且没有多出 `presets/presets`。
+
+### 13.2 HTTP 请求的失败分支
+
+正常路径都测过了，异常路径几乎全是空的。逐条补：
+
+- `readBody` 超限时 `reject` 后立刻 `req.destroy()`——客户端只看到连接重置，拿不到任何状态码。改为 413，并在响应后关连接。
+- `readBody` 只监听 `end`。客户端发一半断开时 `end` 永不触发，Promise 永远 pending，handler 闭包跟着泄漏。补 `close`/`error` 收尾。
+- `httpGetText`（拉更新元数据）没有体积上限，发布源返回超大响应直接吃满内存。加 2MB。
+- `httpDownload`（拉更新包）没有失败清理：响应中断时写流不关闭、半截文件留在磁盘上、Promise 永不 settle。改为 `unpipe` + 销毁 + `unlink`，并加 200MB 上限。
+- 畸形 JSON 从 500 改为 400（语义正确性）。
+
+### 13.3 反代的启停一致性
+
+UI 上点"停止反代"会先 `POST /api/config` 保存 `enabled: true`（因为表单里那个勾还勾着），再 `POST /api/proxy {action:"stop"}`。进程是停了，但配置里 `enabled` 仍为 `true`，而控制台启动时有一段 `if (config.proxy.enabled) startProxyAction()`——下次重启反代自己就回来了。用户视角是"我明明关了"。
+
+修法两处：服务端在 stop 分支把 `enabled` 落盘为 `false`；前端停止时同步取消勾选，避免表单把旧值又写回去。
+
+### 13.4 测试
+
+用例 58 → 63，新增 5 条：
+
+- 超大请求体返回 413 而不是掐断连接
+- 客户端发一半断开后，控制台仍能正常响应下一个请求
+- 停止反代后 `/api/config` 里 `proxy.enabled === false`
+- `bootstrap.sh` 不再写死 linux 包名（静态断言）
+- `install.ps1` 复制目录前先删除（静态断言）
+
+```bash
+node --test test/console.test.js   # 63 passed
+```
+
+### 13.5 本轮没改的东西
+
+- `portOwner()` 每次状态查询都会 `spawn` 一次 `ss`，前端 5 秒轮询一次。属于开销而非缺陷，加缓存会引入"进程已换、PID 还是旧的"这类误判，暂不动。
+- 反代只校验首个请求的 Basic 认证，后续 keep-alive 请求不再校验。设计如此（否则 WebSocket 无法透传），连接本身已认证过，可接受。
+- `uninstall.sh` 的目录白名单依赖 `dsh-console.js` 存在性判断，理论上用户可以在任意目录放一个同名文件骗过它——但那需要用户自己主动构造，且删除范围就是用户指定的 `PREFIX`。

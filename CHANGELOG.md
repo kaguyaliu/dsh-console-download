@@ -1,5 +1,34 @@
 # 更新日志
 
+## 1.6.5
+
+第四轮复查，重点从"逻辑对不对"转到"实际会怎么坏"：手动跑了一遍安装脚本的升级路径，又一个一个看网络请求的失败分支。
+
+### 修复
+
+- **macOS 上一键安装必然失败**。`bootstrap.sh` 把 Node 包名写死成 `node-v24.9.0-linux-$ARCH.tar.xz`，在 Mac 上下载到的是 Linux 的 ELF 二进制：解压"成功"、文件也存在，但一执行就 `cannot execute binary file`，最后报出来的还是"Node.js 版本过低 v0"。现在按 `uname -s` 区分 linux / darwin。
+- **Windows 升级后插件清单失效**。`install.ps1` 用 `Copy-Item -Recurse` 往已存在的 `presets` 目录里拷，第二次安装会变成 `presets\presets\`，插件页直接变空。改为先删目录再拷（`assets` 同理）。
+- **Linux/macOS 升级会残留旧文件**。`cp -r presets "$PREFIX/"` 是合并而不是替换，上游删掉的预设文件会永远留在安装目录里。改为先 `rm -rf` 再拷。
+- **在安装目录里跑 `install.sh` 会中断**。`SELF_DIR == PREFIX` 时 `cp` 报 `are the same file`，配合 `set -e` 直接退出。现在检测到同目录就跳过复制。
+- **超大请求体直接把连接掐断**。原来 `reject` 后立刻 `req.destroy()`，客户端看到的是 ECONNRESET，而不是 413。改为返回 `413 请求体过大`，并在响应后关闭连接。
+- **客户端发一半就断开会让请求永久挂起**。`readBody` 只听 `end`，中途断连时 Promise 永远不 settle，handler 和它的闭包一直留着。现在监听 `close` 和 `error` 一并收尾；畸形 JSON 也从 500 改成更准确的 400。
+- **更新元数据下载没有体积上限**，发布源返回一个巨大响应就能把内存吃光。加 2MB 上限。
+- **更新包下载失败会留下半截文件**，且响应中途中断时写流不关闭（句柄泄漏、Promise 永久挂起）。现在中断即 `unpipe` + 销毁 + 删文件，并加 200MB 上限。
+- **点"停止反代"其实没停干净**。停止只杀进程不改配置，`proxy.enabled` 仍是 `true`，控制台下次重启反代自己就爬起来了。现在停止会把 `enabled` 落盘为 `false`，前端同步取消勾选。
+- **`uninstall.ps1` 可能把用户 PATH 清空**，且路径比较没做尾斜杠归一化。补上判空与归一化。
+
+### 测试
+
+用例从 58 增至 63，新增：超大请求体返回 413、客户端半途断开后控制台仍可用、停止反代后配置确实为 false，以及两条脚本静态断言（bootstrap 不再写死 linux、Windows 安装先删后拷）。
+
+```bash
+npm test   # 63 passed
+```
+
+### 升级注意
+
+版本号只改了 `dsh-console.js` 里的 `VERSION` 和 `package.json`，配置格式没变，可以直接覆盖升级。签名方式与 1.6.4 相同，用同一把私钥签 `SHA256SUMS`。
+
 ## 1.6.4
 
 这一版没有新功能，全是修问题。三轮代码审计 + 一套 56 用例的测试，共处理 22 项。
