@@ -5,8 +5,8 @@ DeepSeek Harness 的独立 Web 控制台，支持 Windows / Linux / macOS。
 
 ## 下载
 
-- **Windows 安装包（内置 Node，无需预装环境）**：`dsh-console-1.6.1-setup.exe`
-- **Linux 安装向导（内置 Node，无需预装环境）**：`dsh-console-1.6.1-linux-x64-installer`
+- **Windows 安装包（自动下载并校验 Node，无需预装环境）**：`dsh-console-1.6.1-setup.exe`
+- **Linux 安装向导（自动下载并校验 Node，无需预装环境）**：`dsh-console-1.6.1-linux-x64-installer`
 - 通用包：`dsh-console-1.6.1.zip` / `dsh-console-1.6.1.tar.gz`
 
 
