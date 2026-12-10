@@ -40,6 +40,14 @@ npm install -g @deepseek-ai/dsh
 node dsh-console.js serve
 ```
 
+## 桌面软件模式
+
+安装向导会创建桌面快捷方式和软件图标：
+
+- Windows：`DSH Console.exe` 启动本地控制台，并用 Edge/Chrome 应用模式打开独立窗口；开始菜单含「卸载 DSH Console」。
+- Linux：`dsh-console-app` 启动独立窗口，应用菜单含卸载入口。
+- 也可以继续用浏览器访问控制台地址，两种方式任选。
+
 ## 自动更新
 
 控制台启动后会自动检查本仓库的最新 Release：
