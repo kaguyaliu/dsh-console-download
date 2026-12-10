@@ -1,6 +1,6 @@
 diff -ruN a/bootstrap.ps1 b/bootstrap.ps1
---- a/bootstrap.ps1	2026-12-11 01:16:03.728216388 +0800
-+++ b/bootstrap.ps1	2026-12-11 01:16:03.734216379 +0800
+--- a/bootstrap.ps1	2026-12-11 01:19:56.647855562 +0800
++++ b/bootstrap.ps1	2026-12-11 01:19:56.652855555 +0800
 @@ -57,7 +57,10 @@
          if ($Actual -ne $Expected.ToLower()) { throw "Node.js 安装包 SHA256 校验失败" }
          Write-Host "[bootstrap] SHA256 校验通过"
@@ -14,8 +14,8 @@ diff -ruN a/bootstrap.ps1 b/bootstrap.ps1
  
      if (Test-Path $Dest) { Remove-Item $Dest -Recurse -Force }
 diff -ruN a/bootstrap.sh b/bootstrap.sh
---- a/bootstrap.sh	2026-12-11 01:16:03.728216388 +0800
-+++ b/bootstrap.sh	2026-12-11 01:16:03.734216379 +0800
+--- a/bootstrap.sh	2026-12-11 01:19:56.647855562 +0800
++++ b/bootstrap.sh	2026-12-11 01:19:56.652855555 +0800
 @@ -39,19 +39,53 @@
    esac
    NODE_VERSION="v24.9.0"
@@ -77,8 +77,8 @@ diff -ruN a/bootstrap.sh b/bootstrap.sh
    NODE_BIN="$NODE_DIR/bin"
    say "已准备 Node.js $NODE_VERSION"
 diff -ruN a/dsh-console.js b/dsh-console.js
---- a/dsh-console.js	2026-12-11 01:16:03.731216384 +0800
-+++ b/dsh-console.js	2026-12-11 01:16:03.736216376 +0800
+--- a/dsh-console.js	2026-12-11 01:19:56.649855559 +0800
++++ b/dsh-console.js	2026-12-11 01:19:56.653855553 +0800
 @@ -34,6 +34,12 @@
  const UPDATE_DIR = path.join(HOME, "update");
  const UPDATE_STATE_FILE = path.join(HOME, "update-state.json");
@@ -92,7 +92,20 @@ diff -ruN a/dsh-console.js b/dsh-console.js
  const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
  let updateBusy = false;
  const STATE_FILE = path.join(HOME, "state.json");
-@@ -230,7 +236,11 @@
+@@ -179,7 +185,11 @@
+   const stored = readJson(CONFIG_FILE, {});
+   const config = { ...defaults, ...stored };
+   config.proxy = { ...defaults.proxy, ...(stored.proxy || {}) };
+-  if (!config.token) config.token = crypto.randomBytes(24).toString("base64url");
++  if (!config.token) {
++    config.token = crypto.randomBytes(24).toString("base64url");
++    writeJson(CONFIG_FILE, config); // 必须落盘：否则每次重启都换 token，旧页面全部失效
++    return config;
++  }
+   if (!fs.existsSync(CONFIG_FILE)) writeJson(CONFIG_FILE, config);
+   return config;
+ }
+@@ -230,7 +240,11 @@
      if (!fs.existsSync(config.dshPath)) throw new Error(`dshPath 不存在: ${config.dshPath}`);
      return config.dshPath.endsWith(".js") ? { js: config.dshPath } : { exe: config.dshPath };
    }
@@ -105,7 +118,16 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    const nodeDir = path.dirname(process.execPath);
    const localCandidates = [
      path.join(nodeDir, "..", "lib", "node_modules", "@deepseek-ai", "dsh", "lib", "bin.js"),
-@@ -305,7 +315,8 @@
+@@ -273,7 +287,7 @@
+     dshEntryCache = { at: Date.now(), entry: { exe: dsh } };
+     return dshEntryCache.entry;
+   }
+-  throw new Error("未找到 dsh。请先安装 Node.js 24.9+ 并执行 npm install -g @deepseek-ai/dsh，或在设置中填写 dsh 路径");
++  throw new Error("未找到 dsh。请先安装 Node.js 24.9+ 并执行 npm install -g @deepseek-ai/dsh@latest，或在设置中填写 dsh 路径");
+ }
+ 
+ function quoteWindows(value) {
+@@ -305,7 +319,8 @@
    if (entry.js) {
      try {
        const packageFile = path.join(path.dirname(entry.js), "..", "package.json");
@@ -115,7 +137,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      } catch {
        /* 回退到命令行 */
      }
-@@ -314,7 +325,10 @@
+@@ -314,7 +329,10 @@
      const command = dshCommand(entry, ["--version"]);
      const result = spawnSync(command.cmd, command.args, { encoding: "utf8", windowsHide: true, timeout: 15000 });
      const text = `${result.stdout || ""}${result.stderr || ""}`.trim();
@@ -127,7 +149,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    }
    versionCache.set(key, { mtime, version, at: Date.now() });
    return version;
-@@ -323,7 +337,20 @@
+@@ -323,7 +341,20 @@
  function detectDsh(config) {
    try {
      const entry = resolveDshEntry(config);
@@ -149,7 +171,52 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    } catch (error) {
      return { ok: false, path: "", version: "", error: error.message };
    }
-@@ -713,7 +740,11 @@
+@@ -331,8 +362,12 @@
+ 
+ function nodeCompatibility(dshVersion) {
+   const node = process.version.replace(/^v/, "");
++  if (!versionTuple(dshVersion)) {
++    // 版本未知时给一个“要求”只会误导：显示成 22.0.0 会让人以为够用了
++    return { node, required: "", ok: true, unknown: true };
++  }
+   const required = versionAtLeast(dshVersion, "0.2.2") ? "24.9.0" : "22.0.0";
+-  return { node, required, ok: versionAtLeast(node, required) };
++  return { node, required, ok: versionAtLeast(node, required), unknown: false };
+ }
+ 
+ /* ------------------------------------------------------------------ */
+@@ -364,11 +399,29 @@
+   return next;
+ }
+ 
++function processArgs(pid) {
++  if (process.platform === "linux") {
++    try {
++      return fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean);
++    } catch {
++      return [];
++    }
++  }
++  // macOS / 其他没有 procfs 的系统：退回 ps。没有这一步，macOS 上永远判定
++  // “PID 已不是 dsh”，stop 会一直拒绝执行。
++  try {
++    const out = spawnSync("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8", timeout: 5000 }).stdout || "";
++    return out.trim() ? out.trim().split(/\s+/) : [];
++  } catch {
++    return [];
++  }
++}
++
+ function pidMatchesDsh(pid, entry) {
+   if (!pid) return false;
+   if (IS_WIN) return true; // Windows 以端口归属和 PID 文件为准
+   try {
+-    const parts = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean);
++    const parts = processArgs(pid);
+     if (!parts.length) return false;
+     if (entry) {
+       const target = path.resolve(entry);
+@@ -713,7 +766,11 @@
    ensureHome();
    fs.writeFileSync(INSTALL_LOG, "");
    const fd = fs.openSync(INSTALL_LOG, "a");
@@ -162,7 +229,18 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    let cmd = npm;
    let argv = args;
    if (IS_WIN && /\.(cmd|bat)$/i.test(npm)) {
-@@ -913,14 +944,42 @@
+@@ -862,7 +919,9 @@
+     const npm = findExecutable("npm");
+     if (!npm) throw new Error("未找到 npm。请先安装 Node.js 24.9+");
+     log("正在安装 @deepseek-ai/dsh ...");
+-    const install = spawnSync(npm, ["install", "-g", "@deepseek-ai/dsh", "--no-audit", "--no-fund"], {
++    // 与 installDsh 用同一个规格：裸包名不匹配预发布版，会 ETARGET 失败
++    const spec = process.env.DSH_CONSOLE_DSH_SPEC || "@deepseek-ai/dsh@latest";
++    const install = spawnSync(npm, ["install", "-g", spec, "--no-audit", "--no-fund"], {
+       encoding: "utf8",
+       windowsHide: true,
+       timeout: 600000,
+@@ -913,14 +972,42 @@
      log("备份 profile 失败: " + error.message);
    }
    const preset = options.plugins === false ? { plugins: [] } : loadPreset();
@@ -208,7 +286,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      }
      if (added.status !== 0) {
        result.failed.push({ spec: plugin.spec, error: tailText(added) });
-@@ -1288,19 +1347,10 @@
+@@ -1288,19 +1375,10 @@
    return crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
  }
  
@@ -231,7 +309,92 @@ diff -ruN a/dsh-console.js b/dsh-console.js
  }
  
  function sendJson(res, code, payload) {
-@@ -1657,8 +1707,9 @@
+@@ -1348,45 +1426,56 @@
+ 
+ function applyConfig(config, body) {
+   const previous = { host: config.host, port: config.port };
++  // 先在副本上算完整结果，全部校验通过再一次性写回。
++  // 原来的写法边校验边赋值，proxy 段校验失败时前面的改动已经进了内存里的
++  // config（没落盘也没回滚），表现为“保存失败但部分设置已生效”。
++  const next = JSON.parse(JSON.stringify(config));
++  next.proxy = { ...config.proxy };
++
+   if (body.host !== undefined && !isValidHost(body.host)) throw new Error("监听地址必须是具体的 IPv4/IPv6 地址");
+   if (body.port !== undefined && !isValidPort(body.port)) throw new Error("端口必须在 1-65535 之间");
+   if (body.consolePort !== undefined && !isValidPort(body.consolePort)) throw new Error("控制台端口必须在 1-65535 之间");
+   if (body.consoleHost !== undefined && typeof body.consoleHost !== "string") throw new Error("控制台地址无效");
+   if (body.dshPath !== undefined && body.dshPath && !fs.existsSync(body.dshPath)) throw new Error("dsh 路径不存在");
+   if (body.nodePath !== undefined && body.nodePath && !fs.existsSync(body.nodePath)) throw new Error("node 路径不存在");
+-  if (body.host !== undefined) config.host = String(body.host);
+-  if (body.port !== undefined) config.port = Number(body.port);
+-  if (body.consoleHost !== undefined) config.consoleHost = String(body.consoleHost);
+-  if (body.consolePort !== undefined) config.consolePort = Number(body.consolePort);
+-  if (body.dshPath !== undefined) config.dshPath = String(body.dshPath);
+-  if (body.nodePath !== undefined) config.nodePath = String(body.nodePath);
+-  if (body.dshHome !== undefined) config.dshHome = String(body.dshHome).trim();
+-  if (body.autoStart !== undefined) config.autoStart = Boolean(body.autoStart);
+-  if (body.updateMode !== undefined) {
+-    if (!["force", "notify"].includes(body.updateMode)) throw new Error("更新策略无效");
+-    config.updateMode = body.updateMode;
+-  }
+-  if (body.proxy && typeof body.proxy === "object") {
+-    const input = body.proxy;
+-    const proxy = config.proxy;
+-    if (input.enabled !== undefined) proxy.enabled = Boolean(input.enabled);
+-    if (input.host !== undefined) proxy.host = String(input.host);
+-    if (input.port !== undefined && !isValidPort(input.port)) throw new Error("反代端口无效");
+-    if (input.port !== undefined) proxy.port = Number(input.port);
+-    if (input.publicHost !== undefined) {
+-      const value = String(input.publicHost).trim();
++  if (body.updateMode !== undefined && !["force", "notify"].includes(body.updateMode)) throw new Error("更新策略无效");
++
++  const proxyInput = body.proxy && typeof body.proxy === "object" ? body.proxy : null;
++  if (proxyInput) {
++    if (proxyInput.port !== undefined && !isValidPort(proxyInput.port)) throw new Error("反代端口无效");
++    if (proxyInput.publicHost !== undefined) {
++      const value = String(proxyInput.publicHost).trim();
+       if (value && !/^[A-Za-z0-9._:\-\[\]]+$/.test(value)) throw new Error("对外域名/IP 格式无效");
+-      proxy.publicHost = value;
+     }
+-    if (input.username !== undefined) {
+-      const value = String(input.username).trim();
++    if (proxyInput.username !== undefined) {
++      const value = String(proxyInput.username).trim();
+       if (value && !/^[A-Za-z0-9._-]{1,64}$/.test(value)) throw new Error("Basic Auth 用户名格式无效");
+-      proxy.username = value;
+     }
+-    if (input.password) proxy.passwordHash = hashPassword(String(input.password));
+-    if (input.tlsCert !== undefined) proxy.tlsCert = String(input.tlsCert);
+-    if (input.tlsKey !== undefined) proxy.tlsKey = String(input.tlsKey);
+   }
++
++  if (body.host !== undefined) next.host = String(body.host);
++  if (body.port !== undefined) next.port = Number(body.port);
++  if (body.consoleHost !== undefined) next.consoleHost = String(body.consoleHost);
++  if (body.consolePort !== undefined) next.consolePort = Number(body.consolePort);
++  if (body.dshPath !== undefined) next.dshPath = String(body.dshPath);
++  if (body.nodePath !== undefined) next.nodePath = String(body.nodePath);
++  if (body.dshHome !== undefined) next.dshHome = String(body.dshHome).trim();
++  if (body.autoStart !== undefined) next.autoStart = Boolean(body.autoStart);
++  if (body.updateMode !== undefined) next.updateMode = body.updateMode;
++
++  if (proxyInput) {
++    const proxy = next.proxy;
++    if (proxyInput.enabled !== undefined) proxy.enabled = Boolean(proxyInput.enabled);
++    if (proxyInput.host !== undefined) proxy.host = String(proxyInput.host);
++    if (proxyInput.port !== undefined) proxy.port = Number(proxyInput.port);
++    if (proxyInput.publicHost !== undefined) proxy.publicHost = String(proxyInput.publicHost).trim();
++    if (proxyInput.username !== undefined) proxy.username = String(proxyInput.username).trim();
++    if (proxyInput.password) proxy.passwordHash = hashPassword(String(proxyInput.password));
++    if (proxyInput.tlsCert !== undefined) proxy.tlsCert = String(proxyInput.tlsCert);
++    if (proxyInput.tlsKey !== undefined) proxy.tlsKey = String(proxyInput.tlsKey);
++  }
++
++  Object.assign(config, next);
+   saveConfig(config);
+   return {
+     config: publicConfig(config),
+@@ -1657,8 +1746,9 @@
      "",
      "[Service]",
      "Type=simple",
@@ -243,7 +406,25 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      "Restart=on-failure",
      "RestartSec=3",
      "",
-@@ -1887,6 +1938,46 @@
+@@ -1746,7 +1836,7 @@
+   const owner = portOwner(config.port);
+   const consoleOwner = portOwner(config.consolePort);
+   const checks = [
+-    { name: "Node.js", ok: compatibility.ok, detail: `${process.version}（要求 >= ${compatibility.required}）` },
++    { name: "Node.js", ok: compatibility.ok, detail: compatibility.unknown ? process.version : `${process.version}（要求 >= ${compatibility.required}）` },
+     { name: "npm", ok: Boolean(npm), detail: npm || "未找到，请安装 Node.js" },
+     { name: "pnpm", ok: true, detail: pnpm || "首次配置时自动安装 9.15.9" },
+     { name: "DeepSeek Harness", ok: detected.ok, detail: detected.ok ? detected.version : detected.error },
+@@ -1767,7 +1857,7 @@
+     `Node: ${process.version} (${process.platform})`,
+     `配置: ${CONFIG_FILE}`,
+     detected.ok ? `dsh: ${detected.version} (${detected.path})` : `dsh: 未就绪 — ${detected.error}`,
+-    `Node 要求: >= ${compatibility.required} — ${compatibility.ok ? "满足" : "不满足"}`,
++    compatibility.unknown ? "Node 要求: 未知（dsh 未就绪）" : `Node 要求: >= ${compatibility.required} — ${compatibility.ok ? "满足" : "不满足"}`,
+     `端口 ${config.port}: ${owner ? `PID ${owner}` : "空闲"}`,
+     `安装任务: ${install.running ? "进行中" : "无"}`,
+   ];
+@@ -1887,6 +1977,48 @@
    });
  }
  
@@ -279,7 +460,9 @@ diff -ruN a/dsh-console.js b/dsh-console.js
 +    for (const item of fs.readdirSync(current, { withFileTypes: true })) {
 +      const full = path.join(current, item.name);
 +      const rel = path.relative(dir, full);
-+      if (rel.startsWith("..") || path.isAbsolute(rel)) throw new Error("更新包含可疑路径: " + item.name);
++      if (rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel)) {
++        throw new Error("更新包含可疑路径: " + rel);
++      }
 +      if (item.isSymbolicLink()) throw new Error("更新包含符号链接，已拒绝: " + rel);
 +      if (item.isDirectory()) stack.push(full);
 +      else if (!item.isFile()) throw new Error("更新包含非常规文件，已拒绝: " + rel);
@@ -290,7 +473,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
  async function performUpdate(config, release, tag) {
    const assets = release.assets || [];
    const asset = assets.find((item) => /dsh-console-.*\.tar\.gz$/.test(item.name || ""));
-@@ -1906,23 +1997,28 @@
+@@ -1906,23 +2038,28 @@
    }
    if (!downloaded) throw new Error("下载更新包失败");
    const sumsAsset = assets.find((item) => /SHA256SUMS$/.test(item.name || ""));
@@ -330,9 +513,26 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    const roots = fs.readdirSync(stage).map((name) => path.join(stage, name)).filter((dir) => fs.existsSync(path.join(dir, "dsh-console.js")));
    if (!roots.length) throw new Error("更新包结构不正确");
    const appDir = __dirname;
+@@ -2079,8 +2216,14 @@
+ }
+ 
+ async function serve(config, options) {
+-  if (options.port) config.consolePort = Number(options.port);
+-  if (options.host) config.consoleHost = String(options.host);
++  if (options.port !== undefined && options.port !== true) {
++    if (!isValidPort(options.port)) throw new Error(`--port 无效: ${options.port}（应为 1-65535 的整数）`);
++    config.consolePort = Number(options.port);
++  }
++  if (options.host !== undefined && options.host !== true) {
++    if (typeof options.host !== "string") throw new Error("--host 需要一个地址参数");
++    config.consoleHost = String(options.host);
++  }
+   const server = await startConsole(config);
+   log(`DSH Console ${VERSION}`);
+   log(`控制台: http://${config.consoleHost}:${config.consolePort}/?token=${config.token}`);
 diff -ruN a/install.ps1 b/install.ps1
---- a/install.ps1	2026-12-11 01:16:03.731216384 +0800
-+++ b/install.ps1	2026-12-11 01:16:03.736216376 +0800
+--- a/install.ps1	2026-12-11 01:19:56.649855559 +0800
++++ b/install.ps1	2026-12-11 01:19:56.653855553 +0800
 @@ -49,6 +49,6 @@
  
  Write-Host "[dsh-console] 已安装: $Wrapper"
@@ -342,8 +542,8 @@ diff -ruN a/install.ps1 b/install.ps1
  Write-Host "  2) 新开终端运行: dsh-console"
  Write-Host "  3) 打开终端里打印的带 token 地址"
 diff -ruN a/install.sh b/install.sh
---- a/install.sh	2026-12-11 01:16:03.731216384 +0800
-+++ b/install.sh	2026-12-11 01:16:03.736216376 +0800
+--- a/install.sh	2026-12-11 01:19:56.649855559 +0800
++++ b/install.sh	2026-12-11 01:19:56.653855553 +0800
 @@ -46,6 +46,6 @@
  fi
  
@@ -353,8 +553,8 @@ diff -ruN a/install.sh b/install.sh
  say "  2) 启动控制台: dsh-console"
  say "  3) 打开终端里打印的带 token 地址"
 diff -ruN a/presets/plugins.json b/presets/plugins.json
---- a/presets/plugins.json	2026-12-11 01:16:03.731216384 +0800
-+++ b/presets/plugins.json	2026-12-11 01:16:03.736216376 +0800
+--- a/presets/plugins.json	2026-12-11 01:19:56.649855559 +0800
++++ b/presets/plugins.json	2026-12-11 01:19:56.654855552 +0800
 @@ -7,24 +7,29 @@
        "label": "SkillHub 技能市场"
      },
@@ -395,9 +595,40 @@ diff -ruN a/presets/plugins.json b/presets/plugins.json
      },
      {
        "spec": "@ebony-vinyl/dsh-our-free-model@3.0.1",
+diff -ruN a/README.md b/README.md
+--- a/README.md	2026-12-11 01:19:56.649855559 +0800
++++ b/README.md	2026-12-11 01:19:56.654855552 +0800
+@@ -8,7 +8,7 @@
+ ## 环境要求
+ 
+ - Node.js 24.9+（dsh 0.2.2 的 `engines` 要求；仅使用旧版 dsh 时 18+ 可运行控制台）
+-- 全局安装的 DeepSeek Harness：`npm install -g @deepseek-ai/dsh`
++- 全局安装的 DeepSeek Harness：`npm install -g @deepseek-ai/dsh@latest`
+ - Windows 10/11、主流 Linux 发行版、macOS
+ 
+ ## 快速开始
+diff -ruN a/ui.html b/ui.html
+--- a/ui.html	2026-12-11 01:19:56.649855559 +0800
++++ b/ui.html	2026-12-11 01:19:56.654855552 +0800
+@@ -707,7 +707,14 @@
+   "use strict";
+ 
+   var token = new URLSearchParams(location.search).get("token") || sessionStorage.getItem("dsh_console_token") || "";
+-  if (token) sessionStorage.setItem("dsh_console_token", token);
++  if (token) {
++    sessionStorage.setItem("dsh_console_token", token);
++    // token 留在地址栏会进浏览历史、也会随 Referer 发给外链，用完立刻从 URL 抹掉
++    if (new URLSearchParams(location.search).has("token")) {
++      var clean = location.pathname + location.hash;
++      history.replaceState(null, "", clean);
++    }
++  }
+   var $ = function (id) { return document.getElementById(id); };
+   var state = { status: null, config: null, proxy: null, page: "service", logsTimer: null, pluginTimer: null };
+ 
 diff -ruN a/uninstall.sh b/uninstall.sh
---- a/uninstall.sh	2026-12-11 01:16:03.731216384 +0800
-+++ b/uninstall.sh	2026-12-11 01:16:03.736216376 +0800
+--- a/uninstall.sh	2026-12-11 01:19:56.649855559 +0800
++++ b/uninstall.sh	2026-12-11 01:19:56.654855552 +0800
 @@ -4,10 +4,49 @@
  
  PREFIX="${DSH_CONSOLE_PREFIX:-$HOME/.local/share/dsh-console}"

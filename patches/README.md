@@ -2,7 +2,7 @@
 
 ## installer-and-console-fixes.patch
 
-针对 1.6.3 发行包的综合修复，涉及 7 个文件、453 行改动。
+针对 1.6.3 发行包的综合修复（三轮累计），涉及 9 个文件、684 行改动。
 
 应用方式：
 
@@ -20,6 +20,10 @@ patch -p1 < ../patches/installer-and-console-fixes.patch
 - `uninstall.sh`：rm 安全护栏、精确停止残留进程、清理桌面菜单项
 - `install.sh` / `install.ps1`：npm 命令补 `@latest`
 - `presets/plugins.json`：插件地址钉到 commit sha，并写入 sha256
+- `dsh-console.js`（第三轮）：token 落盘、一键配置包名补 `@latest`、配置原子保存、
+  macOS 进程识别走 `ps`、路径前缀误判、CLI 参数校验、Node 要求提示
+- `ui.html`：token 用完从地址栏清除（`history.replaceState`）
+- `README.md`：安装命令补 `@latest`
 
 背景与逐条说明见 [AUDIT.md](../AUDIT.md)。
 

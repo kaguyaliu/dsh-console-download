@@ -6,7 +6,7 @@
 
 整体结论：主程序的鉴权和路径处理做得比较扎实，**没有发现可直接远程利用的漏洞**；问题集中在更新链路、安装脚本的校验降级，以及一批会导致用户卡住的可用性缺陷。
 
-第二轮已把 14 项全部处理完，补丁 `patches/installer-and-console-fixes.patch` 覆盖 7 个文件。
+三轮累计处理 22 项，补丁 `patches/installer-and-console-fixes.patch` 覆盖 9 个文件。第三轮通读全量代码又发现 8 项，其中 3 项是功能性错误。
 
 ---
 
@@ -154,7 +154,88 @@ https://gitee.com/kaguyaliu/dsh-plugins/raw/main/plugins/dsh-better-sidebar-0.33
 
 ---
 
-## 五、验证过的、确认没问题的部分
+## 五、第三轮：逐行复查（新增修复）
+
+第一、二轮是带着已知线索去查的，这一轮是通读 2355 行主程序和 1352 行前端，找的是「没报错但行为不对」的问题。以下 8 项已修。
+
+### 15. token 每次重启都变（高）
+
+`loadConfig()` 里：
+
+```js
+if (!config.token) config.token = crypto.randomBytes(24).toString("base64url");
+if (!fs.existsSync(CONFIG_FILE)) writeJson(CONFIG_FILE, config);
+```
+
+配置文件存在但里面没有 `token` 字段时（老版本配置、手改过、写盘失败过），每次启动都会新生成一个 token，而且**不写回文件**。表现是：重启后浏览器里存的 token 全部失效，而启动日志打印的又是一个马上会变的临时值。
+
+已修：生成后立即落盘。实测两次启动 token 保持一致。
+
+### 16. 一键配置里的安装命令仍是裸包名（高）
+
+第二轮把 `installDsh()`、`install.sh`、`install.ps1` 都改成了 `@latest`，但 `setupEnvironment()` 里还有一处：
+
+```js
+spawnSync(npm, ["install", "-g", "@deepseek-ai/dsh", ...])
+```
+
+也就是说点「一键配置」依然会 ETARGET 失败。同一个 bug 修了三处漏了第四处，这处是一键配置的主路径，比前面几处更常被触发。
+
+已修：统一走 `DSH_CONSOLE_DSH_SPEC || "@deepseek-ai/dsh@latest"`。同时把面上所有提示文案里的 `npm install -g @deepseek-ai/dsh` 一并补上 `@latest`。
+
+### 17. 配置保存失败时部分设置已生效（中）
+
+`applyConfig()` 是边校验边赋值的。`{"host":"127.0.0.2","proxy":{"port":99999}}` 这种请求，host 校验通过先写进去了，proxy.port 校验失败才抛错——返回「保存失败」，但内存里的 host 已经改成 127.0.0.2，且没落盘。下次重启又变回去，中间这段时间状态是乱的。
+
+已修：在副本上算完整结果，全部校验通过再一次性 `Object.assign` 写回。实测同一请求后 `host` 仍是 `127.0.0.1`、`proxy.enabled` 仍是 `false`。
+
+### 18. macOS 上永远无法停止 dsh（中）
+
+`pidMatchesDsh()` 只读 `/proc/<pid>/cmdline`。macOS 没有 procfs，读不到内容直接返回 false，于是 `stopDsh()` 一直判定「PID 文件指向的进程已不是当前 dsh」并拒绝执行——在 macOS 上只能手动 kill。
+
+已修：Linux 走 `/proc`，其他系统退回 `ps -p <pid> -o command=`。
+
+### 19. `assertArchiveSafe` 误拒合法文件（低）
+
+`rel.startsWith("..")` 会把名为 `..foo` 的普通文件当成路径穿越。已改为精确判断 `..` 与 `../` 前缀。实测含 `..foo` 的合法包通过、软链仍被拦。
+
+### 20. `--port abc` 直接崩（低）
+
+```js
+if (options.port) config.consolePort = Number(options.port);
+```
+
+`Number("abc")` 是 NaN，`server.listen(NaN)` 抛 `ERR_SOCKET_BAD_PORT`，而错误信息里看不出是参数问题。`70000` 同样。
+
+已修：走 `isValidPort()`，报 `--port 无效: abc（应为 1-65535 的整数）`。
+
+### 21. dsh 未就绪时给出了误导性的 Node 要求（低）
+
+`nodeCompatibility("")` 返回 `required: "22.0.0"`——dsh 都没装，却告诉你「要求 Node >= 22，满足」。已改为版本未知时返回 `unknown: true`，`doctor` 显示「Node 要求: 未知（dsh 未就绪）」。
+
+### 22. token 留在地址栏（低）
+
+前端把 token 存进 sessionStorage 后没有清理 URL，`?token=...` 会进浏览历史，点外链时还可能随 Referer 发出去。已加 `history.replaceState`，读取后立刻抹掉。
+
+---
+
+## 六、第三轮实测记录
+
+| 场景 | 结果 |
+|---|---|
+| 连续两次启动，token | 一致（改前每次不同） |
+| 提交「host 合法 + proxy.port 非法」 | 返回错误，host 与 proxy.enabled 均未改动 |
+| `serve --port abc` / `--port 70000` | 明确报参数错误，不再抛 ERR_SOCKET_BAD_PORT |
+| `doctor`（dsh 未安装） | 「Node 要求: 未知（dsh 未就绪）」 |
+| 含 `..foo` 的更新包 | 通过（改前误拒） |
+| 含软链的更新包 | 仍被拦截 |
+| 10 个 GET 接口 + 首页 | 全 200 |
+| 未授权 / 静态穿越 / 畸形 JSON / 未知接口 | 401 / 404 / 400 语义 / 404 |
+| 服务端日志 | 无 error、无 unhandled |
+
+---
+
+## 七、验证过的、确认没问题的部分
 
 | 检查项 | 结果 |
 |---|---|
@@ -170,9 +251,9 @@ https://gitee.com/kaguyaliu/dsh-plugins/raw/main/plugins/dsh-better-sidebar-0.33
 
 ---
 
-## 六、修复清单
+## 八、修复清单
 
-补丁：`patches/installer-and-console-fixes.patch`（453 行，涉及 7 个文件）
+补丁：`patches/installer-and-console-fixes.patch`（684 行，涉及 9 个文件）
 
 ```bash
 cd <解压后的 dsh-console 目录>
@@ -204,10 +285,13 @@ patch -p1 < patches/installer-and-console-fixes.patch
 | `presets/plugins.json` | 插件地址钉到 commit sha，补 sha256 |
 | `tools/pin-presets.mjs` | 新增：自动钉版本 + 算哈希（`--check` 可进 CI） |
 | `dsh-console.js`（第二轮） | cookie 死分支移除、就绪判定加版本探测、入口缓存自校验、更新包解压加结构白名单、插件安装前校验哈希 |
+| `dsh-console.js`（第三轮） | token 落盘、一键配置包名、配置原子保存、macOS 进程识别、路径前缀误判、CLI 参数校验、Node 要求提示 |
+| `ui.html` | token 用完从地址栏清除 |
+| `README.md` | 安装命令补 `@latest` |
 
 ---
 
-## 七、优先级建议
+## 九、优先级建议
 
 1. **立刻**：应用补丁、跑 `release.mjs init` 生成密钥、发 1.6.4 并签名
 2. **每次改插件**：跑 `node tools/pin-presets.mjs`，把哈希更新进配置
