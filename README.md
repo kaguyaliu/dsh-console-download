@@ -5,30 +5,30 @@ DeepSeek Harness 的独立 Web 控制台，支持 Windows / Linux / macOS。
 
 ## 下载
 
-- **Windows 安装包（自动下载并校验 Node，无需预装环境）**：`dsh-console-1.6.2-setup.exe`
-- **Linux 安装向导（自动下载并校验 Node，无需预装环境）**：`dsh-console-1.6.2-linux-x64-installer`
-- 通用包：`dsh-console-1.6.2.zip` / `dsh-console-1.6.2.tar.gz`
+- **Windows 安装包（自动下载并校验 Node，无需预装环境）**：`dsh-console-1.6.3-setup.exe`
+- **Linux 安装向导（自动下载并校验 Node，无需预装环境）**：`dsh-console-1.6.3-linux-x64-installer`
+- 通用包：`dsh-console-1.6.3.zip` / `dsh-console-1.6.3.tar.gz`
 
 
 - 最新版：[Releases](https://gitee.com/kaguyaliu/dsh-console-download/releases/latest)
 - 文件：
-  - `dsh-console-1.6.2.zip`（Windows）
-  - `dsh-console-1.6.2.tar.gz`（Linux / macOS）
+  - `dsh-console-1.6.3.zip`（Windows）
+  - `dsh-console-1.6.3.tar.gz`（Linux / macOS）
   - `SHA256SUMS`
 
 ## 安装
 
 ### Windows
 
-1. 下载并运行 `dsh-console-1.6.2-setup.exe`
+1. 下载并运行 `dsh-console-1.6.3-setup.exe`
 2. 安装向导会自动下载并校验 Node.js，释放到本地目录
 3. 完成后启动控制台，首次点击「开始一键配置」安装 DSH 与推荐插件（需要联网）
 
 ### Linux x64
 
 ```bash
-chmod +x dsh-console-1.6.2-linux-x64-installer
-./dsh-console-1.6.2-linux-x64-installer
+chmod +x dsh-console-1.6.3-linux-x64-installer
+./dsh-console-1.6.3-linux-x64-installer
 ```
 
 安装向导会自动下载并校验 Node.js，创建 `~/.local/bin/dsh-console` 与桌面入口。
@@ -70,3 +70,8 @@ node dsh-console.js serve
 ## 版权
 
 软件版权归作者所有，源代码不公开。第三方组件遵循其各自许可证。
+
+## 作者
+
+- 辉夜
+- 邮箱：jmagi563ckbz1@163.com
