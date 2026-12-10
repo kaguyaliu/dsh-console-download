@@ -561,3 +561,25 @@ node:events:497  Error: spawn dsh-no-such-xyz ENOENT   ← 退出码 1
 - 反代固定连 `127.0.0.1`，dsh 监听 `::1` 时不通（需要在设置里加"上游地址"）。
 - `apply.js` 覆盖时不删除新版本已移除的文件。
 - 插件从本地缓存 tarball 安装，profile 里记的是 `file:` 路径，清缓存后需重新一键配置。
+
+## 十六、发行版一致性核对（2026-12-11）
+
+用户要求确认 releases 里的包就是当前最新的构建。逐项核对结果：
+
+| 检查项 | 方法 | 结果 |
+| --- | --- | --- |
+| 工作树/远端同步 | `git rev-parse HEAD` vs `git ls-remote origin main` | 均为 `8bb5eac`，工作树干净 |
+| tar 与 zip 内容一致 | 分别解包后 `diff -r` | 一致 |
+| 清单哈希 | `sha256sum -c SHA256SUMS` | 10 个文件全 OK |
+| 清单签名 | `release.mjs verify` | 通过 |
+| 包内是否含最新修复 | grep `activeNode` / `fsyncSync` / `HTTP_TIMEOUT` / `guardSpawn` / `launchctl` / `EADDRINUSE` / `uname -s` 等标记 | 全部命中，且 `bootstrap.sh` 有 `uname -s` 平台判断 |
+| 包内自带测试 | 在解包目录直接 `node --test` | 75 用例全过 |
+| 从仓库补丁重建 | 1.6.3 基线 + `patches/installer-and-console-fixes.patch` + 改版本号 | `dsh-console.js`、`ui.html`、4 个安装脚本、`presets/plugins.json` 与实际发行包 **逐字节一致** |
+
+### 16.1 顺带修掉的一个隐患
+
+比对时发现：**源码树里 `UPDATE_PUBKEY` 的默认值是另一把公钥**（`vrd3aVV0…`），而实际发布用的签名公钥是 `6BP9nv…`。发行包里是对的（每次都跑 `inject-pubkey.mjs`），但任何人（包括以后的我）如果直接从"打了补丁的源码"构建而不跑注入，就会内嵌一把错的公钥——所有已安装客户端会拒绝更新，且只能靠改代码重新内置公钥来救。
+
+已把源码树的默认值改成发布公钥并重新生成补丁，现在"打补丁 → 构建"不需要额外步骤也能得到正确的公钥。重新验证：重建产物与实际发行包逐字节一致。
+
+发行包本身未变，因此没有重新签名、没有升版本号。

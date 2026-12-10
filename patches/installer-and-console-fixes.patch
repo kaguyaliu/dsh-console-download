@@ -1,6 +1,6 @@
 diff -ruN a/bootstrap.ps1 b/bootstrap.ps1
---- a/bootstrap.ps1	2026-12-11 01:46:19.416409659 +0800
-+++ b/bootstrap.ps1	2026-12-11 01:46:19.421409651 +0800
+--- a/bootstrap.ps1	2026-12-11 01:47:39.763285446 +0800
++++ b/bootstrap.ps1	2026-12-11 01:47:39.768285438 +0800
 @@ -57,7 +57,10 @@
          if ($Actual -ne $Expected.ToLower()) { throw "Node.js 安装包 SHA256 校验失败" }
          Write-Host "[bootstrap] SHA256 校验通过"
@@ -14,8 +14,8 @@ diff -ruN a/bootstrap.ps1 b/bootstrap.ps1
  
      if (Test-Path $Dest) { Remove-Item $Dest -Recurse -Force }
 diff -ruN a/bootstrap.sh b/bootstrap.sh
---- a/bootstrap.sh	2026-12-11 01:46:19.416409659 +0800
-+++ b/bootstrap.sh	2026-12-11 01:46:19.421409651 +0800
+--- a/bootstrap.sh	2026-12-11 01:47:39.763285446 +0800
++++ b/bootstrap.sh	2026-12-11 01:47:39.768285438 +0800
 @@ -37,21 +37,63 @@
      aarch64|arm64) NODE_ARCH="arm64" ;;
      *) fail "不支持的 CPU 架构: $ARCH" ;;
@@ -88,8 +88,8 @@ diff -ruN a/bootstrap.sh b/bootstrap.sh
    NODE_BIN="$NODE_DIR/bin"
    say "已准备 Node.js $NODE_VERSION"
 diff -ruN a/dsh-console.js b/dsh-console.js
---- a/dsh-console.js	2026-12-11 01:46:19.418409656 +0800
-+++ b/dsh-console.js	2026-12-11 01:46:19.422409649 +0800
+--- a/dsh-console.js	2026-12-11 01:47:39.765285443 +0800
++++ b/dsh-console.js	2026-12-11 01:47:39.769285437 +0800
 @@ -22,6 +22,7 @@
  const VERSION = "1.6.3";
  const PNPM_VERSION = "9.15.9";
@@ -106,7 +106,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
 +// 私钥离线保管；仓库被攻破时没有私钥也无法伪造可被接受的更新。
 +// 可用环境变量覆盖，便于自建源。
 +const UPDATE_PUBKEY =
-+  process.env.DSH_CONSOLE_UPDATE_PUBKEY || "vrd3aVV0dQ1z7P2iJ5DBIkJDkBMoZR7AlW2jkp60zCE=";
++  process.env.DSH_CONSOLE_UPDATE_PUBKEY || "6BP9nvGJEzL/OwCvQn5ia1yHv0c0Y/4IhZp9OAu/MfU=";
 +const UPDATE_SIGNATURE_REQUIRED = process.env.DSH_CONSOLE_ALLOW_UNSIGNED_UPDATE !== "1";
  const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
  let updateBusy = false;
@@ -1312,8 +1312,8 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    LOG_FILE,
    HOME,
 diff -ruN a/install.ps1 b/install.ps1
---- a/install.ps1	2026-12-11 01:46:19.418409656 +0800
-+++ b/install.ps1	2026-12-11 01:46:19.423409648 +0800
+--- a/install.ps1	2026-12-11 01:47:39.765285443 +0800
++++ b/install.ps1	2026-12-11 01:47:39.770285436 +0800
 @@ -24,13 +24,13 @@
          Copy-Item $Source (Join-Path $Target $File) -Force
      }
@@ -1344,8 +1344,8 @@ diff -ruN a/install.ps1 b/install.ps1
  Write-Host "  2) 新开终端运行: dsh-console"
  Write-Host "  3) 打开终端里打印的带 token 地址"
 diff -ruN a/install.sh b/install.sh
---- a/install.sh	2026-12-11 01:46:19.418409656 +0800
-+++ b/install.sh	2026-12-11 01:46:19.423409648 +0800
+--- a/install.sh	2026-12-11 01:47:39.765285443 +0800
++++ b/install.sh	2026-12-11 01:47:39.770285436 +0800
 @@ -21,13 +21,24 @@
  
  say "安装到 $PREFIX"
@@ -1387,8 +1387,8 @@ diff -ruN a/install.sh b/install.sh
  say "  2) 启动控制台: dsh-console"
  say "  3) 打开终端里打印的带 token 地址"
 diff -ruN a/package.json b/package.json
---- a/package.json	2026-12-11 01:46:19.418409656 +0800
-+++ b/package.json	2026-12-11 01:46:19.423409648 +0800
+--- a/package.json	2026-12-11 01:47:39.765285443 +0800
++++ b/package.json	2026-12-11 01:47:39.770285436 +0800
 @@ -12,7 +12,8 @@
      "bootstrap.sh",
      "bootstrap.ps1",
@@ -1400,8 +1400,8 @@ diff -ruN a/package.json b/package.json
    "engines": {
      "node": ">=18"
 diff -ruN a/presets/plugins.json b/presets/plugins.json
---- a/presets/plugins.json	2026-12-11 01:46:19.418409656 +0800
-+++ b/presets/plugins.json	2026-12-11 01:46:19.423409648 +0800
+--- a/presets/plugins.json	2026-12-11 01:47:39.765285443 +0800
++++ b/presets/plugins.json	2026-12-11 01:47:39.770285436 +0800
 @@ -7,24 +7,29 @@
        "label": "SkillHub 技能市场"
      },
@@ -1443,8 +1443,8 @@ diff -ruN a/presets/plugins.json b/presets/plugins.json
      {
        "spec": "@ebony-vinyl/dsh-our-free-model@3.0.1",
 diff -ruN a/README.md b/README.md
---- a/README.md	2026-12-11 01:46:19.418409656 +0800
-+++ b/README.md	2026-12-11 01:46:19.423409648 +0800
+--- a/README.md	2026-12-11 01:47:39.765285443 +0800
++++ b/README.md	2026-12-11 01:47:39.770285436 +0800
 @@ -8,7 +8,7 @@
  ## 环境要求
  
@@ -1456,7 +1456,7 @@ diff -ruN a/README.md b/README.md
  ## 快速开始
 diff -ruN a/test/console.test.js b/test/console.test.js
 --- a/test/console.test.js	1970-01-01 07:30:00.000000000 +0730
-+++ b/test/console.test.js	2026-12-11 01:46:19.423409648 +0800
++++ b/test/console.test.js	2026-12-11 01:47:39.770285436 +0800
 @@ -0,0 +1,949 @@
 +#!/usr/bin/env node
 +/**
@@ -2408,8 +2408,8 @@ diff -ruN a/test/console.test.js b/test/console.test.js
 +  });
 +});
 diff -ruN a/ui.html b/ui.html
---- a/ui.html	2026-12-11 01:46:19.418409656 +0800
-+++ b/ui.html	2026-12-11 01:46:19.423409648 +0800
+--- a/ui.html	2026-12-11 01:47:39.765285443 +0800
++++ b/ui.html	2026-12-11 01:47:39.770285436 +0800
 @@ -707,7 +707,14 @@
    "use strict";
  
@@ -2438,8 +2438,8 @@ diff -ruN a/ui.html b/ui.html
      return withBusy(button, function () {
        return api("/api/config", { method: "POST", body: proxyBody() })
 diff -ruN a/uninstall.ps1 b/uninstall.ps1
---- a/uninstall.ps1	2026-12-11 01:46:19.418409656 +0800
-+++ b/uninstall.ps1	2026-12-11 01:46:19.423409648 +0800
+--- a/uninstall.ps1	2026-12-11 01:47:39.765285443 +0800
++++ b/uninstall.ps1	2026-12-11 01:47:39.770285436 +0800
 @@ -7,9 +7,12 @@
  }
  
@@ -2457,8 +2457,8 @@ diff -ruN a/uninstall.ps1 b/uninstall.ps1
  
  if (Test-Path $Target) {
 diff -ruN a/uninstall.sh b/uninstall.sh
---- a/uninstall.sh	2026-12-11 01:46:19.418409656 +0800
-+++ b/uninstall.sh	2026-12-11 01:46:19.423409648 +0800
+--- a/uninstall.sh	2026-12-11 01:47:39.765285443 +0800
++++ b/uninstall.sh	2026-12-11 01:47:39.770285436 +0800
 @@ -4,10 +4,49 @@
  
  PREFIX="${DSH_CONSOLE_PREFIX:-$HOME/.local/share/dsh-console}"
