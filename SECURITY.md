@@ -117,8 +117,11 @@ node tools/release.mjs verify releases/
 ### 6. 应用补丁
 
 ```bash
-patch -p0 < patches/update-signature.patch
+cd dsh-console-1.6.3
+patch -p1 < ../patches/installer-and-console-fixes.patch
 ```
+
+这个补丁同时包含更新验签、安装脚本校验修复等 6 个文件的改动，逐条说明见 [AUDIT.md](AUDIT.md)。
 
 补丁包含两处修复：
 
@@ -182,7 +185,8 @@ tools/
 └── test-verify.mjs     # verifySumsSignature 隔离测试
 
 patches/
-└── update-signature.patch
+├── installer-and-console-fixes.patch
+└── README.md
 ```
 
 ## CI 集成

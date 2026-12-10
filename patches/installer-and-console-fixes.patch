@@ -1,0 +1,260 @@
+diff -ruN a/bootstrap.ps1 b/bootstrap.ps1
+--- a/bootstrap.ps1	2026-12-11 01:10:31.117731785 +0800
++++ b/bootstrap.ps1	2026-12-11 01:10:31.121731779 +0800
+@@ -57,7 +57,10 @@
+         if ($Actual -ne $Expected.ToLower()) { throw "Node.js 安装包 SHA256 校验失败" }
+         Write-Host "[bootstrap] SHA256 校验通过"
+     } else {
+-        Write-Warning "[bootstrap] 未能获取官方 SHA256，跳过校验"
++        # 拿不到官方哈希就拒绝安装，不做静默降级——
++        # 否则中间人可以同时伪造下载包和校验值。
++        Remove-Item $Zip -Force -ErrorAction SilentlyContinue
++        throw "无法获取 Node.js 官方 SHA256 清单，拒绝继续。请检查网络，或手动安装 Node.js 24.9+"
+     }
+ 
+     if (Test-Path $Dest) { Remove-Item $Dest -Recurse -Force }
+diff -ruN a/bootstrap.sh b/bootstrap.sh
+--- a/bootstrap.sh	2026-12-11 01:10:31.117731785 +0800
++++ b/bootstrap.sh	2026-12-11 01:10:31.121731779 +0800
+@@ -39,19 +39,53 @@
+   esac
+   NODE_VERSION="v24.9.0"
+   NODE_DIR="$HOME/.local/share/dsh-node/node-$NODE_VERSION-linux-$NODE_ARCH"
++  NODE_NAME="node-$NODE_VERSION-linux-$NODE_ARCH.tar.xz"
+   if [ ! -x "$NODE_DIR/bin/node" ]; then
+-    URL="https://nodejs.org/dist/$NODE_VERSION/node-$NODE_VERSION-linux-$NODE_ARCH.tar.xz"
+     mkdir -p "$HOME/.local/share/dsh-node"
+     TMP="$HOME/.local/share/dsh-node/node.tar.xz"
++
++    # 依次尝试官方源与镜像，任一成功即可
++    OK=0
++    for BASE in "https://nodejs.org/dist" "https://registry.npmmirror.com/-/binary/node"; do
++      URL="$BASE/$NODE_VERSION/$NODE_NAME"
++      say "下载 $URL"
++      if command -v curl >/dev/null 2>&1; then
++        curl -fL --retry 3 -o "$TMP" "$URL" && OK=1 && break
++      elif command -v wget >/dev/null 2>&1; then
++        wget -O "$TMP" "$URL" && OK=1 && break
++      else
++        fail "需要 curl 或 wget 下载 Node.js"
++      fi
++      say "该源不可用，尝试下一个..."
++    done
++    [ "$OK" -eq 1 ] || fail "下载 Node.js 失败，四个源都不可用。请手动安装 Node.js 24.9+"
++    [ -s "$TMP" ] || fail "下载的 Node.js 包为空"
++
++    # 校验 SHA256，拿不到校验值就拒绝——不允许静默跳过
++    SUMS="$HOME/.local/share/dsh-node/SHASUMS256.txt"
++    GOT_SUMS=0
+     if command -v curl >/dev/null 2>&1; then
+-      curl -fL --retry 3 -o "$TMP" "$URL" || fail "下载 Node.js 失败: $URL"
++      curl -fL --retry 2 -o "$SUMS" "https://nodejs.org/dist/$NODE_VERSION/SHASUMS256.txt" && GOT_SUMS=1 || true
+     elif command -v wget >/dev/null 2>&1; then
+-      wget -O "$TMP" "$URL" || fail "下载 Node.js 失败: $URL"
++      wget -O "$SUMS" "https://nodejs.org/dist/$NODE_VERSION/SHASUMS256.txt" && GOT_SUMS=1 || true
++    fi
++    [ "$GOT_SUMS" -eq 1 ] || fail "无法获取 Node.js 官方 SHA256 清单，拒绝继续（避免安装未校验的二进制）"
++
++    EXPECT=$(grep " $NODE_NAME\$" "$SUMS" 2>/dev/null | awk '{print $1}' | head -1)
++    [ -n "$EXPECT" ] || fail "官方清单里找不到 $NODE_NAME"
++    if command -v sha256sum >/dev/null 2>&1; then
++      ACTUAL=$(sha256sum "$TMP" | awk '{print $1}')
++    elif command -v shasum >/dev/null 2>&1; then
++      ACTUAL=$(shasum -a 256 "$TMP" | awk '{print $1}')
+     else
+-      fail "需要 curl 或 wget 下载 Node.js"
++      fail "缺少 sha256sum/shasum，无法校验下载包"
+     fi
+-    tar -xJf "$TMP" -C "$HOME/.local/share/dsh-node"
+-    rm -f "$TMP"
++    [ "$ACTUAL" = "$EXPECT" ] || fail "Node.js 包 SHA256 校验失败（期望 $EXPECT，实际 $ACTUAL）"
++    say "SHA256 校验通过"
++
++    tar -xJf "$TMP" -C "$HOME/.local/share/dsh-node" || fail "解压 Node.js 失败"
++    rm -f "$TMP" "$SUMS"
++    [ -x "$NODE_DIR/bin/node" ] || fail "解压后未找到 $NODE_DIR/bin/node"
+   fi
+   NODE_BIN="$NODE_DIR/bin"
+   say "已准备 Node.js $NODE_VERSION"
+diff -ruN a/dsh-console.js b/dsh-console.js
+--- a/dsh-console.js	2026-12-11 01:10:31.118731783 +0800
++++ b/dsh-console.js	2026-12-11 01:10:31.124731774 +0800
+@@ -34,6 +34,12 @@
+ const UPDATE_DIR = path.join(HOME, "update");
+ const UPDATE_STATE_FILE = path.join(HOME, "update-state.json");
+ const UPDATE_API = process.env.DSH_CONSOLE_UPDATE_API || "https://gitee.com/api/v5/repos/kaguyaliu/dsh-console-download/releases/latest";
++// 更新清单签名公钥（Ed25519，base64 raw 32 字节）。
++// 私钥离线保管；仓库被攻破时没有私钥也无法伪造可被接受的更新。
++// 可用环境变量覆盖，便于自建源。
++const UPDATE_PUBKEY =
++  process.env.DSH_CONSOLE_UPDATE_PUBKEY || "vrd3aVV0dQ1z7P2iJ5DBIkJDkBMoZR7AlW2jkp60zCE=";
++const UPDATE_SIGNATURE_REQUIRED = process.env.DSH_CONSOLE_ALLOW_UNSIGNED_UPDATE !== "1";
+ const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
+ let updateBusy = false;
+ const STATE_FILE = path.join(HOME, "state.json");
+@@ -713,7 +719,11 @@
+   ensureHome();
+   fs.writeFileSync(INSTALL_LOG, "");
+   const fd = fs.openSync(INSTALL_LOG, "a");
+-  const args = ["install", "-g", "@deepseek-ai/dsh"];
++  // 注意：@deepseek-ai/dsh 目前只有预发布版本（0.2.2-rc.x）。
++  // semver 的 "*" 范围不匹配预发布版，直接写包名会 ETARGET 失败，
++  // 必须用 dist-tag（@latest / @next）或显式版本号。
++  const spec = process.env.DSH_CONSOLE_DSH_SPEC || "@deepseek-ai/dsh@latest";
++  const args = ["install", "-g", spec, "--no-audit", "--no-fund"];
+   let cmd = npm;
+   let argv = args;
+   if (IS_WIN && /\.(cmd|bat)$/i.test(npm)) {
+@@ -1657,8 +1667,9 @@
+     "",
+     "[Service]",
+     "Type=simple",
+-    `ExecStart=${process.execPath} ${__filename} serve`,
+-    `Environment=HOME=${os.homedir()}`,
++    // 路径可能含空格，systemd 里必须加引号，否则 ExecStart 会被拆成多个参数
++    `ExecStart="${process.execPath}" "${__filename}" serve`,
++    `Environment="HOME=${os.homedir()}"`,
+     "Restart=on-failure",
+     "RestartSec=3",
+     "",
+@@ -1887,6 +1898,29 @@
+   });
+ }
+ 
++/**
++ * 校验发布清单的 Ed25519 签名。
++ * fail-closed：缺签名、公钥无效、验签不通过，一律拒绝。
++ */
++function verifySumsSignature(sumsText, signatureText) {
++  if (!UPDATE_SIGNATURE_REQUIRED) return { ok: true, skipped: true };
++  if (!signatureText) return { ok: false, error: "更新清单缺少签名文件 SHA256SUMS.sig" };
++  if (!UPDATE_PUBKEY) return { ok: false, error: "未内置更新公钥，无法校验签名" };
++  try {
++    const der = Buffer.concat([
++      Buffer.from("302a300506032b6570032100", "hex"),
++      Buffer.from(String(UPDATE_PUBKEY).trim(), "base64"),
++    ]);
++    const publicKey = crypto.createPublicKey({ key: der, format: "der", type: "spki" });
++    const signature = Buffer.from(String(signatureText).trim(), "base64");
++    if (!signature.length) return { ok: false, error: "签名内容为空" };
++    const ok = crypto.verify(null, Buffer.from(sumsText, "utf8"), publicKey, signature);
++    return ok ? { ok: true } : { ok: false, error: "更新清单签名校验失败" };
++  } catch (error) {
++    return { ok: false, error: "验签异常: " + error.message };
++  }
++}
++
+ async function performUpdate(config, release, tag) {
+   const assets = release.assets || [];
+   const asset = assets.find((item) => /dsh-console-.*\.tar\.gz$/.test(item.name || ""));
+@@ -1906,17 +1940,21 @@
+   }
+   if (!downloaded) throw new Error("下载更新包失败");
+   const sumsAsset = assets.find((item) => /SHA256SUMS$/.test(item.name || ""));
+-  if (sumsAsset) {
+-    try {
+-      const sums = await httpGetText(sumsAsset.browser_download_url);
+-      const line = sums.split(/\r?\n/).find((row) => row.trim().endsWith(asset.name));
+-      if (line) {
+-        const expected = line.trim().split(/\s+/)[0];
+-        if (expected && sha256File(archive) !== expected) throw new Error("更新包校验失败");
+-      }
+-    } catch (error) {
+-      throw new Error("校验更新包失败: " + error.message);
+-    }
++  const sigAsset = assets.find((item) => /SHA256SUMS\.sig$/.test(item.name || ""));
++  if (!sumsAsset) throw new Error("更新包缺少 SHA256SUMS，已拒绝更新");
++  if (!sigAsset && UPDATE_SIGNATURE_REQUIRED) throw new Error("更新包缺少 SHA256SUMS.sig，已拒绝更新");
++  try {
++    const sums = await httpGetText(sumsAsset.browser_download_url);
++    const signatureText = sigAsset ? await httpGetText(sigAsset.browser_download_url) : "";
++    const verified = verifySumsSignature(sums, signatureText);
++    if (!verified.ok) throw new Error(verified.error);
++    const line = sums.split(/\r?\n/).find((row) => row.trim().endsWith(asset.name));
++    if (!line) throw new Error("更新清单中找不到更新包 " + asset.name);
++    const expected = line.trim().split(/\s+/)[0];
++    if (!expected) throw new Error("更新清单格式异常");
++    if (sha256File(archive) !== expected) throw new Error("更新包哈希校验失败");
++  } catch (error) {
++    throw new Error("校验更新包失败: " + error.message);
+   }
+   const stage = path.join(UPDATE_DIR, "stage");
+   fs.rmSync(stage, { recursive: true, force: true });
+diff -ruN a/install.ps1 b/install.ps1
+--- a/install.ps1	2026-12-11 01:10:31.118731783 +0800
++++ b/install.ps1	2026-12-11 01:10:31.124731774 +0800
+@@ -49,6 +49,6 @@
+ 
+ Write-Host "[dsh-console] 已安装: $Wrapper"
+ Write-Host "下一步:"
+-Write-Host "  1) 安装 DeepSeek Harness: npm install -g @deepseek-ai/dsh"
++Write-Host "  1) 安装 DeepSeek Harness: npm install -g @deepseek-ai/dsh@latest"
+ Write-Host "  2) 新开终端运行: dsh-console"
+ Write-Host "  3) 打开终端里打印的带 token 地址"
+diff -ruN a/install.sh b/install.sh
+--- a/install.sh	2026-12-11 01:10:31.118731783 +0800
++++ b/install.sh	2026-12-11 01:10:31.124731774 +0800
+@@ -46,6 +46,6 @@
+ fi
+ 
+ say "下一步:"
+-say "  1) 安装 DeepSeek Harness: npm install -g @deepseek-ai/dsh"
++say "  1) 安装 DeepSeek Harness: npm install -g @deepseek-ai/dsh@latest"
+ say "  2) 启动控制台: dsh-console"
+ say "  3) 打开终端里打印的带 token 地址"
+diff -ruN a/uninstall.sh b/uninstall.sh
+--- a/uninstall.sh	2026-12-11 01:10:31.119731782 +0800
++++ b/uninstall.sh	2026-12-11 01:10:31.126731771 +0800
+@@ -4,10 +4,49 @@
+ 
+ PREFIX="${DSH_CONSOLE_PREFIX:-$HOME/.local/share/dsh-console}"
+ BIN_DIR="${DSH_CONSOLE_BIN:-$HOME/.local/bin}"
++CONSOLE_HOME="${DSH_CONSOLE_HOME:-$HOME/.dsh-console}"
+ 
++# 安全护栏：拒绝明显危险的 PREFIX，避免 rm -rf 误伤
++case "$PREFIX" in
++  ""|"/"|"$HOME"|"$HOME/"|/usr|/usr/*|/bin|/etc|/var|/opt)
++    printf '[dsh-console] 错误: 拒绝卸载不安全的目录: %s\n' "$PREFIX" >&2
++    exit 1
++    ;;
++esac
++if [ ! -f "$PREFIX/dsh-console.js" ]; then
++  printf '[dsh-console] 错误: %s 不像 dsh-console 安装目录，已中止\n' "$PREFIX" >&2
++  exit 1
++fi
++
++# 1) 先停服务：systemd 单元 + 可能残留的前台进程
+ if [ -x "$BIN_DIR/dsh-console" ]; then
+   "$BIN_DIR/dsh-console" uninstall-service >/dev/null 2>&1 || true
+ fi
+-rm -f "$BIN_DIR/dsh-console"
++
++# 停掉仍在本目录跑的 serve 进程。
++# 这里不用 pkill -f：它按整条命令行做子串匹配，会把命令行里恰好含该路径的
++# 调用方（比如执行卸载脚本的 shell 自己）一起杀掉。改为遍历 /proc 精确比对参数。
++TARGET="$PREFIX/dsh-console.js"
++for proc in /proc/[0-9]*; do
++  pid=${proc#/proc/}
++  [ "$pid" = "$$" ] || continue
++  [ "$pid" = "$PPID" ] || continue
++  [ -r "$proc/cmdline" ] || continue
++  if tr '\0' '\n' < "$proc/cmdline" 2>/dev/null | grep -Fxq "$TARGET"; then
++    kill "$pid" 2>/dev/null || true
++    printf '[dsh-console] 已停止进程 %s\n' "$pid"
++  fi
++done
++
++# 2) 删除命令入口与程序目录
++rm -f "$BIN_DIR/dsh-console" "$BIN_DIR/dsh-console-app" 2>/dev/null || true
+ rm -rf "$PREFIX"
+-printf '[dsh-console] 已卸载（配置和日志保留在 %s）\n' "${DSH_CONSOLE_HOME:-$HOME/.dsh-console}"
++
++# 3) 清理安装时创建的桌面项（bootstrap.sh 会写，原脚本漏删）
++rm -f "$HOME/.local/share/applications/dsh-console.desktop" 2>/dev/null || true
++
++printf '[dsh-console] 已卸载\n'
++printf '[dsh-console] 配置和日志保留在 %s\n' "$CONSOLE_HOME"
++printf '[dsh-console] 如不再需要，可手动删除: rm -rf %s\n' "$CONSOLE_HOME"
++printf '[dsh-console] 便携 Node.js 与 pnpm 若由本程序安装，可一并删除:\n'
++printf '  rm -rf %s %s\n' "$HOME/.local/share/dsh-node" "$HOME/pnpm"
+\ No newline at end of file
