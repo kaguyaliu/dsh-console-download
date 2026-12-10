@@ -36,6 +36,8 @@ DeepSeek Harness 的独立 Web 控制台，支持 Windows / Linux / macOS。
 
 ![插件](screenshots/plugins.png)
 
+![支持](screenshots/donate.png)
+
 ## 版权
 
 软件版权归作者所有，源代码不公开。第三方组件遵循其各自许可证。
