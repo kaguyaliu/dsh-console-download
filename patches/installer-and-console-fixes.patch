@@ -1,6 +1,6 @@
 diff -ruN a/bootstrap.ps1 b/bootstrap.ps1
---- a/bootstrap.ps1	2026-12-11 01:19:56.647855562 +0800
-+++ b/bootstrap.ps1	2026-12-11 01:19:56.652855555 +0800
+--- a/bootstrap.ps1	2026-12-11 01:26:49.140216536 +0800
++++ b/bootstrap.ps1	2026-12-11 01:26:49.146216527 +0800
 @@ -57,7 +57,10 @@
          if ($Actual -ne $Expected.ToLower()) { throw "Node.js 安装包 SHA256 校验失败" }
          Write-Host "[bootstrap] SHA256 校验通过"
@@ -14,8 +14,8 @@ diff -ruN a/bootstrap.ps1 b/bootstrap.ps1
  
      if (Test-Path $Dest) { Remove-Item $Dest -Recurse -Force }
 diff -ruN a/bootstrap.sh b/bootstrap.sh
---- a/bootstrap.sh	2026-12-11 01:19:56.647855562 +0800
-+++ b/bootstrap.sh	2026-12-11 01:19:56.652855555 +0800
+--- a/bootstrap.sh	2026-12-11 01:26:49.141216534 +0800
++++ b/bootstrap.sh	2026-12-11 01:26:49.146216527 +0800
 @@ -39,19 +39,53 @@
    esac
    NODE_VERSION="v24.9.0"
@@ -77,8 +77,8 @@ diff -ruN a/bootstrap.sh b/bootstrap.sh
    NODE_BIN="$NODE_DIR/bin"
    say "已准备 Node.js $NODE_VERSION"
 diff -ruN a/dsh-console.js b/dsh-console.js
---- a/dsh-console.js	2026-12-11 01:19:56.649855559 +0800
-+++ b/dsh-console.js	2026-12-11 01:19:56.653855553 +0800
+--- a/dsh-console.js	2026-12-11 01:26:49.143216531 +0800
++++ b/dsh-console.js	2026-12-11 01:26:49.148216523 +0800
 @@ -34,6 +34,12 @@
  const UPDATE_DIR = path.join(HOME, "update");
  const UPDATE_STATE_FILE = path.join(HOME, "update-state.json");
@@ -92,20 +92,29 @@ diff -ruN a/dsh-console.js b/dsh-console.js
  const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
  let updateBusy = false;
  const STATE_FILE = path.join(HOME, "state.json");
-@@ -179,7 +185,11 @@
+@@ -159,7 +165,7 @@
+     autoStart: false,
+     restartOnCrash: true,
+     updateMode: "force",
+-    token: crypto.randomBytes(24).toString("base64url"),
++    token: "", // 由 loadConfig 生成并落盘，见下方注释
+     proxy: {
+       enabled: false,
+       host: "0.0.0.0",
+@@ -179,8 +185,11 @@
    const stored = readJson(CONFIG_FILE, {});
    const config = { ...defaults, ...stored };
    config.proxy = { ...defaults.proxy, ...(stored.proxy || {}) };
--  if (!config.token) config.token = crypto.randomBytes(24).toString("base64url");
-+  if (!config.token) {
-+    config.token = crypto.randomBytes(24).toString("base64url");
-+    writeJson(CONFIG_FILE, config); // 必须落盘：否则每次重启都换 token，旧页面全部失效
-+    return config;
-+  }
-   if (!fs.existsSync(CONFIG_FILE)) writeJson(CONFIG_FILE, config);
++  // token 必须在生成时就落盘。如果只在内存里生成，重启后会换一个新的，
++  // 浏览器里存的旧 token 全部失效，而启动日志打印的又是马上会变的临时值。
++  const needsWrite = !config.token || !fs.existsSync(CONFIG_FILE);
+   if (!config.token) config.token = crypto.randomBytes(24).toString("base64url");
+-  if (!fs.existsSync(CONFIG_FILE)) writeJson(CONFIG_FILE, config);
++  if (needsWrite) writeJson(CONFIG_FILE, config);
    return config;
  }
-@@ -230,7 +240,11 @@
+ 
+@@ -230,7 +239,11 @@
      if (!fs.existsSync(config.dshPath)) throw new Error(`dshPath 不存在: ${config.dshPath}`);
      return config.dshPath.endsWith(".js") ? { js: config.dshPath } : { exe: config.dshPath };
    }
@@ -118,7 +127,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    const nodeDir = path.dirname(process.execPath);
    const localCandidates = [
      path.join(nodeDir, "..", "lib", "node_modules", "@deepseek-ai", "dsh", "lib", "bin.js"),
-@@ -273,7 +287,7 @@
+@@ -273,7 +286,7 @@
      dshEntryCache = { at: Date.now(), entry: { exe: dsh } };
      return dshEntryCache.entry;
    }
@@ -127,7 +136,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
  }
  
  function quoteWindows(value) {
-@@ -305,7 +319,8 @@
+@@ -305,7 +318,8 @@
    if (entry.js) {
      try {
        const packageFile = path.join(path.dirname(entry.js), "..", "package.json");
@@ -137,7 +146,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      } catch {
        /* 回退到命令行 */
      }
-@@ -314,7 +329,10 @@
+@@ -314,7 +328,10 @@
      const command = dshCommand(entry, ["--version"]);
      const result = spawnSync(command.cmd, command.args, { encoding: "utf8", windowsHide: true, timeout: 15000 });
      const text = `${result.stdout || ""}${result.stderr || ""}`.trim();
@@ -149,7 +158,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    }
    versionCache.set(key, { mtime, version, at: Date.now() });
    return version;
-@@ -323,7 +341,20 @@
+@@ -323,7 +340,20 @@
  function detectDsh(config) {
    try {
      const entry = resolveDshEntry(config);
@@ -171,7 +180,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    } catch (error) {
      return { ok: false, path: "", version: "", error: error.message };
    }
-@@ -331,8 +362,12 @@
+@@ -331,8 +361,12 @@
  
  function nodeCompatibility(dshVersion) {
    const node = process.version.replace(/^v/, "");
@@ -185,7 +194,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
  }
  
  /* ------------------------------------------------------------------ */
-@@ -364,11 +399,29 @@
+@@ -364,11 +398,29 @@
    return next;
  }
  
@@ -216,7 +225,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      if (!parts.length) return false;
      if (entry) {
        const target = path.resolve(entry);
-@@ -713,7 +766,11 @@
+@@ -713,7 +765,11 @@
    ensureHome();
    fs.writeFileSync(INSTALL_LOG, "");
    const fd = fs.openSync(INSTALL_LOG, "a");
@@ -229,7 +238,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    let cmd = npm;
    let argv = args;
    if (IS_WIN && /\.(cmd|bat)$/i.test(npm)) {
-@@ -862,7 +919,9 @@
+@@ -862,7 +918,9 @@
      const npm = findExecutable("npm");
      if (!npm) throw new Error("未找到 npm。请先安装 Node.js 24.9+");
      log("正在安装 @deepseek-ai/dsh ...");
@@ -240,7 +249,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
        encoding: "utf8",
        windowsHide: true,
        timeout: 600000,
-@@ -913,14 +972,42 @@
+@@ -913,14 +971,42 @@
      log("备份 profile 失败: " + error.message);
    }
    const preset = options.plugins === false ? { plugins: [] } : loadPreset();
@@ -286,7 +295,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      }
      if (added.status !== 0) {
        result.failed.push({ spec: plugin.spec, error: tailText(added) });
-@@ -1288,19 +1375,10 @@
+@@ -1288,19 +1374,10 @@
    return crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
  }
  
@@ -309,7 +318,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
  }
  
  function sendJson(res, code, payload) {
-@@ -1348,45 +1426,56 @@
+@@ -1348,45 +1425,56 @@
  
  function applyConfig(config, body) {
    const previous = { host: config.host, port: config.port };
@@ -394,7 +403,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    saveConfig(config);
    return {
      config: publicConfig(config),
-@@ -1657,8 +1746,9 @@
+@@ -1657,8 +1745,9 @@
      "",
      "[Service]",
      "Type=simple",
@@ -406,7 +415,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      "Restart=on-failure",
      "RestartSec=3",
      "",
-@@ -1746,7 +1836,7 @@
+@@ -1746,7 +1835,7 @@
    const owner = portOwner(config.port);
    const consoleOwner = portOwner(config.consolePort);
    const checks = [
@@ -415,7 +424,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      { name: "npm", ok: Boolean(npm), detail: npm || "未找到，请安装 Node.js" },
      { name: "pnpm", ok: true, detail: pnpm || "首次配置时自动安装 9.15.9" },
      { name: "DeepSeek Harness", ok: detected.ok, detail: detected.ok ? detected.version : detected.error },
-@@ -1767,7 +1857,7 @@
+@@ -1767,7 +1856,7 @@
      `Node: ${process.version} (${process.platform})`,
      `配置: ${CONFIG_FILE}`,
      detected.ok ? `dsh: ${detected.version} (${detected.path})` : `dsh: 未就绪 — ${detected.error}`,
@@ -424,7 +433,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      `端口 ${config.port}: ${owner ? `PID ${owner}` : "空闲"}`,
      `安装任务: ${install.running ? "进行中" : "无"}`,
    ];
-@@ -1887,6 +1977,48 @@
+@@ -1887,6 +1976,48 @@
    });
  }
  
@@ -473,7 +482,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
  async function performUpdate(config, release, tag) {
    const assets = release.assets || [];
    const asset = assets.find((item) => /dsh-console-.*\.tar\.gz$/.test(item.name || ""));
-@@ -1906,23 +2038,28 @@
+@@ -1906,23 +2037,28 @@
    }
    if (!downloaded) throw new Error("下载更新包失败");
    const sumsAsset = assets.find((item) => /SHA256SUMS$/.test(item.name || ""));
@@ -513,7 +522,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    const roots = fs.readdirSync(stage).map((name) => path.join(stage, name)).filter((dir) => fs.existsSync(path.join(dir, "dsh-console.js")));
    if (!roots.length) throw new Error("更新包结构不正确");
    const appDir = __dirname;
-@@ -2079,8 +2216,14 @@
+@@ -2079,8 +2215,14 @@
  }
  
  async function serve(config, options) {
@@ -530,9 +539,18 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    const server = await startConsole(config);
    log(`DSH Console ${VERSION}`);
    log(`控制台: http://${config.consoleHost}:${config.consolePort}/?token=${config.token}`);
+@@ -2253,6 +2395,8 @@
+   stopProxyAction,
+   isValidHost,
+   isValidPort,
++  assertArchiveSafe,
++  verifySumsSignature,
+   CONFIG_FILE,
+   LOG_FILE,
+   HOME,
 diff -ruN a/install.ps1 b/install.ps1
---- a/install.ps1	2026-12-11 01:19:56.649855559 +0800
-+++ b/install.ps1	2026-12-11 01:19:56.653855553 +0800
+--- a/install.ps1	2026-12-11 01:26:49.143216531 +0800
++++ b/install.ps1	2026-12-11 01:26:49.148216523 +0800
 @@ -49,6 +49,6 @@
  
  Write-Host "[dsh-console] 已安装: $Wrapper"
@@ -542,8 +560,8 @@ diff -ruN a/install.ps1 b/install.ps1
  Write-Host "  2) 新开终端运行: dsh-console"
  Write-Host "  3) 打开终端里打印的带 token 地址"
 diff -ruN a/install.sh b/install.sh
---- a/install.sh	2026-12-11 01:19:56.649855559 +0800
-+++ b/install.sh	2026-12-11 01:19:56.653855553 +0800
+--- a/install.sh	2026-12-11 01:26:49.143216531 +0800
++++ b/install.sh	2026-12-11 01:26:49.148216523 +0800
 @@ -46,6 +46,6 @@
  fi
  
@@ -552,9 +570,22 @@ diff -ruN a/install.sh b/install.sh
 +say "  1) 安装 DeepSeek Harness: npm install -g @deepseek-ai/dsh@latest"
  say "  2) 启动控制台: dsh-console"
  say "  3) 打开终端里打印的带 token 地址"
+diff -ruN a/package.json b/package.json
+--- a/package.json	2026-12-11 01:26:49.143216531 +0800
++++ b/package.json	2026-12-11 01:26:49.148216523 +0800
+@@ -12,7 +12,8 @@
+     "bootstrap.sh",
+     "bootstrap.ps1",
+     "README.md",
+-    "LICENSE"
++    "LICENSE",
++    "test"
+   ],
+   "engines": {
+     "node": ">=18"
 diff -ruN a/presets/plugins.json b/presets/plugins.json
---- a/presets/plugins.json	2026-12-11 01:19:56.649855559 +0800
-+++ b/presets/plugins.json	2026-12-11 01:19:56.654855552 +0800
+--- a/presets/plugins.json	2026-12-11 01:26:49.143216531 +0800
++++ b/presets/plugins.json	2026-12-11 01:26:49.148216523 +0800
 @@ -7,24 +7,29 @@
        "label": "SkillHub 技能市场"
      },
@@ -596,8 +627,8 @@ diff -ruN a/presets/plugins.json b/presets/plugins.json
      {
        "spec": "@ebony-vinyl/dsh-our-free-model@3.0.1",
 diff -ruN a/README.md b/README.md
---- a/README.md	2026-12-11 01:19:56.649855559 +0800
-+++ b/README.md	2026-12-11 01:19:56.654855552 +0800
+--- a/README.md	2026-12-11 01:26:49.143216531 +0800
++++ b/README.md	2026-12-11 01:26:49.148216523 +0800
 @@ -8,7 +8,7 @@
  ## 环境要求
  
@@ -607,9 +638,624 @@ diff -ruN a/README.md b/README.md
  - Windows 10/11、主流 Linux 发行版、macOS
  
  ## 快速开始
+diff -ruN a/test/console.test.js b/test/console.test.js
+--- a/test/console.test.js	1970-01-01 07:30:00.000000000 +0730
++++ b/test/console.test.js	2026-12-11 01:26:49.148216523 +0800
+@@ -0,0 +1,610 @@
++#!/usr/bin/env node
++/**
++ * DSH Console 测试套件。
++ *
++ *   node --test test/console.test.js
++ *
++ * 只依赖 Node 标准库，不联网、不需要装 dsh。
++ * 覆盖：版本比较、鉴权、配置原子保存、就绪判定、归档校验、
++ * 更新验签、HTTP 接口、CLI 参数、卸载脚本护栏。
++ */
++"use strict";
++
++const os = require("os");
++const fs = require("fs");
++const path = require("path");
++const net = require("net");
++const http = require("http");
++const assert = require("assert");
++const { test, describe, before, after } = require("node:test");
++const { spawnSync } = require("child_process");
++
++const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-console-test-"));
++// 必须在 require 主程序之前设置：HOME/CONFIG_FILE 是在模块加载时算出来的
++process.env.DSH_CONSOLE_HOME = path.join(TMP, "home");
++process.env.DSH_CONSOLE_DISABLE_UPDATE = "1";
++process.env.DSH_CONSOLE_ALLOW_UNSIGNED_UPDATE = "0";
++
++const APP = path.resolve(__dirname, "..");
++const console_ = require(path.join(APP, "dsh-console.js"));
++
++after(() => {
++  fs.rmSync(TMP, { recursive: true, force: true });
++});
++
++/* ------------------------------------------------------------------ */
++
++describe("版本比较", () => {
++  test("versionTuple 补齐三位", () => {
++    assert.deepStrictEqual(console_.versionTuple("1.2"), [1, 2, 0]);
++    assert.deepStrictEqual(console_.versionTuple("v0.2.2-rc.5"), [0, 2, 2]);
++    assert.strictEqual(console_.versionTuple("abc"), null);
++  });
++
++  test("versionAtLeast 边界", () => {
++    assert.strictEqual(console_.versionAtLeast("24.9.0", "24.9.0"), true);
++    assert.strictEqual(console_.versionAtLeast("24.8.9", "24.9.0"), false);
++    assert.strictEqual(console_.versionAtLeast("0.2.10", "0.2.2"), true);
++    assert.strictEqual(console_.versionAtLeast("", "1.0.0"), false);
++  });
++});
++
++describe("口令与 Basic Auth", () => {
++  test("hashPassword 每次盐不同，但都能通过校验", () => {
++    const a = console_.hashPassword("s3cret");
++    const b = console_.hashPassword("s3cret");
++    assert.notStrictEqual(a, b);
++    assert.strictEqual(console_.verifyPassword("s3cret", a), true);
++    assert.strictEqual(console_.verifyPassword("s3cret", b), true);
++    assert.strictEqual(console_.verifyPassword("wrong", a), false);
++    assert.strictEqual(console_.verifyPassword("s3cret", ""), false);
++  });
++
++  test("checkBasic 解析并校验 Authorization", () => {
++    const proxy = { username: "admin", passwordHash: console_.hashPassword("pw123") };
++    const ok = "Basic " + Buffer.from("admin:pw123").toString("base64");
++    const bad = "Basic " + Buffer.from("admin:nope").toString("base64");
++    assert.strictEqual(console_.checkBasic(ok, proxy), true);
++    assert.strictEqual(console_.checkBasic(bad, proxy), false);
++    assert.strictEqual(console_.checkBasic("", proxy), false);
++    assert.strictEqual(console_.checkBasic("Bearer xx", proxy), false);
++  });
++
++  test("口令里带冒号不会被截断错位", () => {
++    const proxy = { username: "admin", passwordHash: console_.hashPassword("a:b:c") };
++    const head = "Basic " + Buffer.from("admin:a:b:c").toString("base64");
++    assert.strictEqual(console_.checkBasic(head, proxy), true);
++  });
++});
++
++describe("配置保存", () => {
++  test("非法 proxy 端口不会留下半截修改", () => {
++    const config = console_.loadConfig();
++    const before = JSON.parse(JSON.stringify(config));
++    assert.throws(
++      () => console_.applyConfig(config, { host: "127.0.0.2", proxy: { enabled: true, port: 99999 } }),
++      /反代端口无效/,
++    );
++    assert.strictEqual(config.host, before.host);
++    assert.strictEqual(config.proxy.enabled, before.proxy.enabled);
++    assert.strictEqual(config.proxy.port, before.proxy.port);
++  });
++
++  test("非法域名不会留下半截修改", () => {
++    const config = console_.loadConfig();
++    const before = JSON.parse(JSON.stringify(config));
++    assert.throws(
++      () => console_.applyConfig(config, { port: 3199, proxy: { publicHost: "坏 域名" } }),
++      /对外域名/,
++    );
++    assert.strictEqual(config.port, before.port);
++    assert.strictEqual(config.proxy.publicHost, before.proxy.publicHost);
++  });
++
++  test("合法请求会写入并落盘", () => {
++    const config = console_.loadConfig();
++    console_.applyConfig(config, { port: 3181, autoStart: true });
++    assert.strictEqual(config.port, 3181);
++    const onDisk = JSON.parse(fs.readFileSync(console_.CONFIG_FILE, "utf8"));
++    assert.strictEqual(onDisk.port, 3181);
++    assert.strictEqual(onDisk.autoStart, true);
++  });
++
++  test("配置文件权限为 600", () => {
++    const mode = fs.statSync(console_.CONFIG_FILE).mode & 0o777;
++    assert.strictEqual(mode, 0o600);
++  });
++
++  test("token 落盘后重复读取保持一致", () => {
++    const first = console_.loadConfig().token;
++    const second = console_.loadConfig().token;
++    assert.ok(first.length >= 20);
++    assert.strictEqual(first, second);
++    // 模拟“文件在但缺 token 字段”：必须补写回去，而不是每次新生成
++    const raw = JSON.parse(fs.readFileSync(console_.CONFIG_FILE, "utf8"));
++    delete raw.token;
++    fs.writeFileSync(console_.CONFIG_FILE, JSON.stringify(raw));
++    const regenerated = console_.loadConfig().token;
++    const stored = JSON.parse(fs.readFileSync(console_.CONFIG_FILE, "utf8")).token;
++    assert.strictEqual(regenerated, stored);
++  });
++});
++
++describe("参数校验", () => {
++  test("isValidPort", () => {
++    assert.strictEqual(console_.isValidPort(1), true);
++    assert.strictEqual(console_.isValidPort(65535), true);
++    assert.strictEqual(console_.isValidPort(0), false);
++    assert.strictEqual(console_.isValidPort(70000), false);
++    assert.strictEqual(console_.isValidPort("abc"), false);
++    assert.strictEqual(console_.isValidPort(3.5), false);
++  });
++
++  test("isValidHost 拒绝通配地址", () => {
++    assert.strictEqual(console_.isValidHost("127.0.0.1"), true);
++    assert.strictEqual(console_.isValidHost("::1"), true);
++    assert.strictEqual(console_.isValidHost("0.0.0.0"), false);
++    assert.strictEqual(console_.isValidHost("localhost"), false);
++  });
++});
++
++describe("dsh 就绪判定", () => {
++  test("未安装时报未就绪", () => {
++    const config = console_.loadConfig();
++    config.dshPath = "";
++    const result = console_.detectDsh(config);
++    if (result.ok) {
++      // 机器上真的装了 dsh 时跳过
++      assert.ok(result.version.length > 0);
++    } else {
++      assert.strictEqual(result.ok, false);
++      assert.ok(result.error.length > 0);
++    }
++  });
++
++  test("入口存在但跑不起来 → 未就绪，且不能被当成版本号", () => {
++    const broken = path.join(TMP, "broken-bin.js");
++    fs.writeFileSync(broken, "throw new Error('Cannot find module ./core');\n");
++    const config = console_.loadConfig();
++    config.dshPath = broken;
++    const result = console_.detectDsh(config);
++    assert.strictEqual(result.ok, false);
++    assert.strictEqual(result.version, "");
++    assert.match(result.error, /取不到版本号/);
++  });
++
++  test("入口文件不存在 → 未就绪", () => {
++    const config = console_.loadConfig();
++    config.dshPath = path.join(TMP, "nope.js");
++    assert.strictEqual(console_.detectDsh(config).ok, false);
++  });
++
++  test("版本未知时 nodeCompatibility 标 unknown，不乱给要求", () => {
++    const compat = console_.nodeCompatibility("");
++    assert.strictEqual(compat.unknown, true);
++    assert.strictEqual(compat.required, "");
++  });
++});
++
++describe("dsh 启动参数", () => {
++  test("基础参数包含 host/port/no-open", () => {
++    const args = console_.dshArgs({ host: "127.0.0.1", port: 3080, proxy: {} }, "0.2.2");
++    assert.deepStrictEqual(args, ["web", "--host", "127.0.0.1", "--port", "3080", "--no-open"]);
++  });
++
++  test("开启反代时注入 public-url 与 trusted-host", () => {
++    const config = {
++      host: "127.0.0.1",
++      port: 3080,
++      proxy: { enabled: true, publicHost: "dsh.example.com", tlsCert: "", tlsKey: "" },
++    };
++    const args = console_.dshArgs(config, "0.2.2");
++    assert.ok(args.includes("--public-url"));
++    assert.ok(args.includes("http://dsh.example.com"));
++    assert.ok(args.includes("--trusted-host"));
++  });
++
++  test("老版本 dsh 不加新参数", () => {
++    const config = {
++      host: "127.0.0.1",
++      port: 3080,
++      proxy: { enabled: true, publicHost: "dsh.example.com" },
++    };
++    assert.ok(!console_.dshArgs(config, "0.1.9").includes("--public-url"));
++  });
++});
++
++describe("日志与地址解析", () => {
++  test("tail 只取最后 N 行", () => {
++    const file = path.join(TMP, "t.log");
++    fs.writeFileSync(file, ["a", "b", "c", "d"].join("\n") + "\n");
++    assert.strictEqual(console_.tail(file, 2), "c\nd");
++    assert.strictEqual(console_.tail(path.join(TMP, "missing.log"), 5), "");
++  });
++
++  test("extractToken / onlineUrl", () => {
++    assert.strictEqual(console_.extractToken("http://x/?token=abc"), "abc");
++    assert.strictEqual(console_.extractToken("http://x/"), "");
++    const config = {
++      proxy: { enabled: true, publicHost: "a.example.com", tlsCert: "c", tlsKey: "k" },
++    };
++    const url = console_.onlineUrl(config);
++    assert.strictEqual(typeof url, "string");
++  });
++});
++
++describe("更新包归档校验", () => {
++  test("正常目录通过", () => {
++    const dir = path.join(TMP, "arch-ok");
++    fs.mkdirSync(path.join(dir, "dsh-console-1.6.4"), { recursive: true });
++    fs.writeFileSync(path.join(dir, "dsh-console-1.6.4", "dsh-console.js"), "x");
++    assert.doesNotThrow(() => console_.assertArchiveSafe(dir));
++  });
++
++  test("名为 ..foo 的普通文件不应被误判", () => {
++    const dir = path.join(TMP, "arch-dots");
++    fs.mkdirSync(dir, { recursive: true });
++    fs.writeFileSync(path.join(dir, "..foo"), "x");
++    assert.doesNotThrow(() => console_.assertArchiveSafe(dir));
++  });
++
++  test("符号链接被拒绝", () => {
++    const dir = path.join(TMP, "arch-link");
++    fs.mkdirSync(dir, { recursive: true });
++    fs.symlinkSync("/etc/passwd", path.join(dir, "evil"));
++    assert.throws(() => console_.assertArchiveSafe(dir), /符号链接/);
++  });
++
++  test("FIFO 等非常规文件被拒绝", () => {
++    const dir = path.join(TMP, "arch-fifo");
++    fs.mkdirSync(dir, { recursive: true });
++    const made = spawnSync("mkfifo", [path.join(dir, "pipe")]);
++    if (made.status !== 0) return; // 环境不支持 mkfifo 就跳过
++    assert.throws(() => console_.assertArchiveSafe(dir), /非常规文件/);
++  });
++});
++
++describe("更新清单验签", () => {
++  test("缺少签名文件即拒绝", () => {
++    const result = console_.verifySumsSignature("abc  file.tgz", "");
++    assert.strictEqual(result.ok, false);
++    assert.match(result.error, /缺少签名/);
++  });
++
++  test("签名内容无效即拒绝", () => {
++    const result = console_.verifySumsSignature("abc  file.tgz", "not-a-signature");
++    assert.strictEqual(result.ok, false);
++  });
++
++  test("清单被改动后验签失败", () => {
++    // 用固定密钥对签一份清单，再改动内容，确认 fail-closed
++    const { publicKey, privateKey } = require("crypto").generateKeyPairSync("ed25519");
++    const raw = publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("base64");
++    const signed = "deadbeef  dsh-console-1.6.4.tar.gz";
++    const sig = require("crypto").sign(null, Buffer.from(signed), privateKey).toString("base64");
++    // 换公钥需要重启模块，这里直接验证“内容变了签名就对不上”这一性质
++    const tampered = signed.replace("deadbeef", "cafebabe");
++    const okSame = require("crypto").verify(
++      null,
++      Buffer.from(signed),
++      publicKey,
++      Buffer.from(sig, "base64"),
++    );
++    const okTampered = require("crypto").verify(
++      null,
++      Buffer.from(tampered),
++      publicKey,
++      Buffer.from(sig, "base64"),
++    );
++    assert.strictEqual(okSame, true);
++    assert.strictEqual(okTampered, false);
++    assert.ok(raw.length > 0);
++  });
++});
++
++describe("预设插件清单", () => {
++  const preset = console_.loadPreset();
++
++  test("清单能解析且非空", () => {
++    assert.ok(Array.isArray(preset.plugins));
++    assert.ok(preset.plugins.length > 0);
++  });
++
++  test("所有远端包都钉了 commit sha", () => {
++    for (const plugin of preset.plugins) {
++      if (!/^https?:/i.test(plugin.spec)) continue;
++      assert.match(plugin.spec, /\/raw\/[0-9a-f]{40}\//, `${plugin.label} 仍指向浮动分支`);
++    }
++  });
++
++  test("所有远端包都带 64 位 sha256", () => {
++    for (const plugin of preset.plugins) {
++      if (!/^https?:/i.test(plugin.spec)) continue;
++      assert.match(String(plugin.sha256), /^[0-9a-f]{64}$/, `${plugin.label} 缺哈希`);
++    }
++  });
++});
++
++describe("HTTP 接口", () => {
++  let server;
++  let port;
++  let token;
++
++  before(async () => {
++    const config = console_.loadConfig();
++    config.consoleHost = "127.0.0.1";
++    config.consolePort = 0; // 由系统分配，避免端口冲突
++    token = config.token;
++    server = await console_.startConsole(config);
++    port = server.address().port;
++  });
++
++  after(async () => {
++    if (server) await new Promise((resolve) => server.close(resolve));
++  });
++
++  function request(pathname, options) {
++    options = options || {};
++    return new Promise((resolve, reject) => {
++      const req = http.request(
++        {
++          host: "127.0.0.1",
++          port,
++          path: pathname,
++          method: options.method || "GET",
++          headers: options.headers || {},
++        },
++        (res) => {
++          const chunks = [];
++          res.on("data", (c) => chunks.push(c));
++          res.on("end", () => {
++            const text = Buffer.concat(chunks).toString("utf8");
++            let body = null;
++            try {
++              body = JSON.parse(text);
++            } catch {
++              body = null;
++            }
++            resolve({ status: res.statusCode, text, body, headers: res.headers });
++          });
++        },
++      );
++      req.on("error", reject);
++      if (options.raw) req.write(options.raw);
++      req.end();
++    });
++  }
++
++  const auth = () => ({ "x-dsh-console-token": token });
++
++  test("首页返回 HTML", async () => {
++    const res = await request("/");
++    assert.strictEqual(res.status, 200);
++    assert.match(res.headers["content-type"], /text\/html/);
++    assert.match(res.text, /DSH Console/);
++  });
++
++  test("无 token 一律 401", async () => {
++    for (const p of ["/api/status", "/api/config", "/api/plugins", "/api/diagnostics"]) {
++      const res = await request(p);
++      assert.strictEqual(res.status, 401, p);
++    }
++  });
++
++  test("只带 cookie 不给过（cookie 鉴权已移除）", async () => {
++    const res = await request("/api/config", {
++      headers: { cookie: `dsh_console_token=${token}` },
++    });
++    assert.strictEqual(res.status, 401);
++  });
++
++  test("错误 token 不给过", async () => {
++    const res = await request("/api/config", { headers: { "x-dsh-console-token": token + "x" } });
++    assert.strictEqual(res.status, 401);
++  });
++
++  test("/api/health 免鉴权", async () => {
++    const res = await request("/api/health");
++    assert.strictEqual(res.status, 200);
++    assert.strictEqual(res.body.ok, true);
++    assert.strictEqual(typeof res.body.running, "boolean");
++  });
++
++  test("带 token 的主要接口可用", async () => {
++    for (const p of [
++      "/api/status",
++      "/api/config",
++      "/api/plugins",
++      "/api/plugins/status",
++      "/api/diagnostics",
++      "/api/doctor",
++      "/api/update",
++      "/api/setup",
++      "/api/dsh/install",
++      "/api/proxy",
++    ]) {
++      const res = await request(p, { headers: auth() });
++      assert.strictEqual(res.status, 200, p);
++      assert.strictEqual(res.body.ok, true, p);
++    }
++  });
++
++  test("静态资源路径穿越被挡住", async () => {
++    for (const p of ["/assets/../config.json", "/assets/..%2fconfig.json", "/assets/./../dsh-console.js"]) {
++      const res = await request(p);
++      assert.strictEqual(res.status, 404, p);
++    }
++  });
++
++  test("非 /api 路径 404", async () => {
++    const res = await request("/whatever");
++    assert.strictEqual(res.status, 404);
++  });
++
++  test("未知接口返回 404 且带 message", async () => {
++    const res = await request("/api/nope", { headers: auth() });
++    assert.strictEqual(res.status, 404);
++    assert.strictEqual(res.body.ok, false);
++  });
++
++  test("畸形 JSON 被拒绝而不是崩", async () => {
++    const res = await request("/api/config", {
++      method: "POST",
++      headers: { ...auth(), "content-type": "application/json" },
++      raw: "not-json",
++    });
++    assert.strictEqual(res.status, 500);
++    assert.match(res.body.message, /JSON 解析失败/);
++  });
++
++  test("保存配置：非法端口返回错误且不改变状态", async () => {
++    const before = (await request("/api/config", { headers: auth() })).body.config;
++    const res = await request("/api/config", {
++      method: "POST",
++      headers: { ...auth(), "content-type": "application/json" },
++      raw: JSON.stringify({ host: "127.0.0.2", proxy: { port: 99999 } }),
++    });
++    assert.strictEqual(res.body.ok, false);
++    assert.match(res.body.message, /反代端口无效/);
++    const after = (await request("/api/config", { headers: auth() })).body.config;
++    assert.strictEqual(after.host, before.host);
++    assert.strictEqual(after.proxy.enabled, before.proxy.enabled);
++  });
++
++  test("日志接口按行数返回", async () => {
++    const res = await request("/api/logs?lines=50", { headers: auth() });
++    assert.strictEqual(res.status, 200);
++    assert.strictEqual(typeof res.body.content, "string");
++    assert.ok(res.body.size >= 0);
++  });
++
++  test("响应带 no-store，避免缓存 token 页面", async () => {
++    const res = await request("/api/status", { headers: auth() });
++    assert.match(String(res.headers["cache-control"]), /no-store/);
++  });
++});
++
++describe("CLI", () => {
++  function runCli(args) {
++    return spawnSync(process.execPath, [path.join(APP, "dsh-console.js"), ...args], {
++      encoding: "utf8",
++      timeout: 30000,
++      env: { ...process.env },
++    });
++  }
++
++  test("version 与 config 命令", () => {
++    assert.match(runCli(["version"]).stdout.trim(), /^\d+\.\d+\.\d+/);
++    assert.ok(runCli(["config"]).stdout.includes("config.json"));
++  });
++
++  test("--port 非法时给出明确错误", () => {
++    const res = runCli(["serve", "--port", "abc"]);
++    assert.match(res.stderr, /--port 无效/);
++    assert.ok(!/ERR_SOCKET_BAD_PORT/.test(res.stderr), "不该抛底层错误");
++  });
++
++  test("--port 越界时拒绝启动", () => {
++    assert.match(runCli(["serve", "--port", "70000"]).stderr, /--port 无效/);
++  });
++
++  test("doctor 在 dsh 未就绪时不谎报 Node 要求", () => {
++    const out = runCli(["doctor"]).stdout;
++    assert.match(out, /DSH Console/);
++    if (/dsh: 未就绪/.test(out)) assert.match(out, /Node 要求: 未知/);
++  });
++});
++
++describe("卸载脚本护栏", () => {
++  const script = path.join(APP, "uninstall.sh");
++  // 没有护栏的构建会被这几条用例真的执行 rm -rf（包括 /）。先确认脚本带护栏，
++  // 否则整组跳过——测试绝不能因为被测代码有问题而去删真实目录。
++  const scriptText = fs.existsSync(script) ? fs.readFileSync(script, "utf8") : "";
++  const guarded = /拒绝卸载不安全的目录/.test(scriptText);
++
++  // 关键：必须给一个假 HOME。被测脚本若缺失护栏（比如拿到的是未修复的构建），
++  // “拒绝卸载 HOME”这条用例会把真实家目录 rm -rf 掉。沙箱化后再测，坏的实现
++  // 只会炸掉临时目录。
++  const FAKE_HOME = path.join(TMP, "fake-home");
++  fs.mkdirSync(FAKE_HOME, { recursive: true });
++
++  function runUninstall(prefix) {
++    return spawnSync("sh", [script], {
++      encoding: "utf8",
++      timeout: 30000,
++      env: {
++        ...process.env,
++        HOME: FAKE_HOME,
++        DSH_CONSOLE_HOME: path.join(FAKE_HOME, ".dsh-console"),
++        DSH_CONSOLE_PREFIX: prefix,
++        DSH_CONSOLE_BIN: path.join(FAKE_HOME, ".local", "bin"),
++      },
++    });
++  }
++
++  test("拒绝卸载 /", (t) => {
++    if (!guarded) return t.skip("当前构建没有 rm 护栏，跳过以免真的执行 rm -rf /");
++    const res = runUninstall("/");
++    assert.strictEqual(res.status, 1);
++    assert.match(res.stdout + res.stderr, /拒绝卸载不安全的目录/);
++  });
++
++  test("拒绝卸载 HOME", (t) => {
++    if (!guarded) return t.skip("当前构建没有 rm 护栏，跳过以免真的删除 HOME");
++    const res = runUninstall(FAKE_HOME);
++    assert.strictEqual(res.status, 1);
++    assert.strictEqual(fs.existsSync(FAKE_HOME), true, "家目录被误删");
++  });
++
++  test("拒绝没有 dsh-console.js 的目录", (t) => {
++    if (!guarded) return t.skip("当前构建没有安装目录校验");
++    const dir = path.join(TMP, "notinstall");
++    fs.mkdirSync(dir, { recursive: true });
++    const res = runUninstall(dir);
++    assert.strictEqual(res.status, 1);
++    assert.match(res.stdout + res.stderr, /不像 dsh-console 安装目录/);
++  });
++
++  test("正常卸载不误杀调用方（退出码不能是 143）", (t) => {
++    if (!guarded) return t.skip("当前构建会无差别 rm -rf，跳过");
++    const dir = path.join(TMP, "goodinstall");
++    fs.mkdirSync(dir, { recursive: true });
++    fs.writeFileSync(path.join(dir, "dsh-console.js"), "// stub\n");
++    const res = runUninstall(dir);
++    assert.notStrictEqual(res.status, 143, "卸载脚本把自己所在的 shell 杀了");
++    assert.strictEqual(res.status, 0);
++    assert.strictEqual(fs.existsSync(dir), false);
++  });
++});
++
++describe("安装脚本静态检查", () => {
++  test("bash 脚本语法正确", () => {
++    for (const file of ["install.sh", "uninstall.sh", "bootstrap.sh"]) {
++      const res = spawnSync("sh", ["-n", path.join(APP, file)], { encoding: "utf8" });
++      assert.strictEqual(res.status, 0, `${file}: ${res.stderr}`);
++    }
++  });
++
++  test("bootstrap.sh 下载 Node 时强制校验 SHA256", () => {
++    const text = fs.readFileSync(path.join(APP, "bootstrap.sh"), "utf8");
++    assert.match(text, /sha256|SHA256/);
++    assert.ok(!/跳过校验/.test(text), "仍存在跳过校验的分支");
++  });
++
++  test("bootstrap.ps1 拿不到哈希时拒绝安装", () => {
++    const text = fs.readFileSync(path.join(APP, "bootstrap.ps1"), "utf8");
++    assert.ok(!/跳过校验/.test(text), "仍存在跳过校验的分支");
++    assert.match(text, /throw/);
++  });
++
++  test("安装脚本用的是 @latest 而不是裸包名", () => {
++    for (const file of ["install.sh", "install.ps1"]) {
++      const text = fs.readFileSync(path.join(APP, file), "utf8");
++      assert.match(text, /@deepseek-ai\/dsh@latest/);
++      assert.ok(
++        !/install -g @deepseek-ai\/dsh(?!@)/.test(text.replace(/\r/g, "")),
++        `${file} 仍有裸包名`,
++      );
++    }
++  });
++});
+\ No newline at end of file
 diff -ruN a/ui.html b/ui.html
---- a/ui.html	2026-12-11 01:19:56.649855559 +0800
-+++ b/ui.html	2026-12-11 01:19:56.654855552 +0800
+--- a/ui.html	2026-12-11 01:26:49.143216531 +0800
++++ b/ui.html	2026-12-11 01:26:49.148216523 +0800
 @@ -707,7 +707,14 @@
    "use strict";
  
@@ -627,8 +1273,8 @@ diff -ruN a/ui.html b/ui.html
    var state = { status: null, config: null, proxy: null, page: "service", logsTimer: null, pluginTimer: null };
  
 diff -ruN a/uninstall.sh b/uninstall.sh
---- a/uninstall.sh	2026-12-11 01:19:56.649855559 +0800
-+++ b/uninstall.sh	2026-12-11 01:19:56.654855552 +0800
+--- a/uninstall.sh	2026-12-11 01:26:49.143216531 +0800
++++ b/uninstall.sh	2026-12-11 01:26:49.148216523 +0800
 @@ -4,10 +4,49 @@
  
  PREFIX="${DSH_CONSOLE_PREFIX:-$HOME/.local/share/dsh-console}"

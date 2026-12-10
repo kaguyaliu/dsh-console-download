@@ -2,7 +2,7 @@
 
 ## installer-and-console-fixes.patch
 
-针对 1.6.3 发行包的综合修复（三轮累计），涉及 9 个文件、684 行改动。
+针对 1.6.3 发行包的综合修复（四轮累计），涉及 11 个文件、1330 行改动，含一套 56 用例的测试。
 
 应用方式：
 
@@ -24,8 +24,19 @@ patch -p1 < ../patches/installer-and-console-fixes.patch
   macOS 进程识别走 `ps`、路径前缀误判、CLI 参数校验、Node 要求提示
 - `ui.html`：token 用完从地址栏清除（`history.replaceState`）
 - `README.md`：安装命令补 `@latest`
+- `test/console.test.js`：新增 56 个用例的测试套件（`npm test`）
+- `package.json`：测试脚本与 `files` 列表带上 `test`
 
 背景与逐条说明见 [AUDIT.md](../AUDIT.md)。
+
+## 跑测试
+
+```bash
+cd dsh-console-1.6.3
+node --test test/console.test.js   # 或 npm test
+```
+
+需要 Node 20+（`node:test` 的 describe/it）。测试不联网、不需要装 dsh，全程在临时目录里跑。
 
 ## 注意
 

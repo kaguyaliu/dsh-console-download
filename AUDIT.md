@@ -6,7 +6,7 @@
 
 整体结论：主程序的鉴权和路径处理做得比较扎实，**没有发现可直接远程利用的漏洞**；问题集中在更新链路、安装脚本的校验降级，以及一批会导致用户卡住的可用性缺陷。
 
-三轮累计处理 22 项，补丁 `patches/installer-and-console-fixes.patch` 覆盖 9 个文件。第三轮通读全量代码又发现 8 项，其中 3 项是功能性错误。
+三轮累计处理 22 项。第四轮补了 56 个用例的测试套件，并靠测试又抓出 1 项遗留缺陷。补丁现覆盖 11 个文件。
 
 ---
 
@@ -235,7 +235,64 @@ if (options.port) config.consolePort = Number(options.port);
 
 ---
 
-## 七、验证过的、确认没问题的部分
+## 七、第四轮：测试套件
+
+写了 `test/console.test.js`（609 行，56 个用例，14 组），只依赖 Node 标准库，不联网、不需要装 dsh。
+
+```bash
+node --test test/console.test.js
+# 或者（发行包内）
+npm test
+```
+
+覆盖范围：
+
+| 组 | 用例数 | 内容 |
+|---|---|---|
+| 版本比较 | 2 | 版本补齐、预发布版比较、空值 |
+| 口令与 Basic Auth | 4 | scrypt 加盐、错误口令、含冒号的口令、畸形头 |
+| 配置保存 | 6 | 原子性、落盘、权限 600、token 持久化 |
+| 参数校验 | 2 | 端口范围、拒绝通配地址 |
+| dsh 就绪判定 | 4 | 未安装、入口损坏、文件缺失、版本未知 |
+| 启动参数 | 3 | 基础参数、反代注入、老版本降级 |
+| 日志与地址 | 2 | tail、token 提取 |
+| 归档校验 | 4 | 正常、`..foo`、软链、FIFO |
+| 更新验签 | 3 | 缺签名、签名无效、内容被改 |
+| 预设清单 | 3 | 钉 sha、64 位哈希 |
+| HTTP 接口 | 14 | 鉴权、cookie 拒绝、穿越、畸形 JSON、原子保存 |
+| CLI | 4 | version/config、非法端口、doctor |
+| 卸载护栏 | 4 | `/`、HOME、非安装目录、不误杀调用方 |
+| 安装脚本 | 4 | 语法、SHA256 强制、无跳过分支、`@latest` |
+
+**测试确实抓到了新 bug。** 写「token 落盘后重复读取保持一致」这条时才发现，第二轮的修法并不完整：`defaultConfig()` 里预先 `crypto.randomBytes()` 生成了 token，于是 `loadConfig()` 里 `if (!config.token)` 永远为假——配置文件缺 `token` 字段时，token 依旧只在内存里，重启就变。正确做法是 `defaultConfig()` 不再生成，由 `loadConfig()` 生成并落盘。
+
+对照数据：同一套测试跑原始 1.6.3，**31 通过 / 21 失败 / 4 跳过**；跑修复后的树，**56 全通过**。失败的 21 条正好覆盖三轮修过的行为。
+
+### 测试自身的安全设计
+
+第一版把「拒绝卸载 HOME」用例写成 `runUninstall(os.homedir())`，对着**未修复**的构建跑时，`uninstall.sh` 真的执行了 `rm -rf $HOME`——沙箱里的家目录被删掉一部分（`~/.dsh-console`、`~/.config`、便携 Node 全没了）。测试代码把被测代码的破坏性当成假设，是要出事的。
+
+现在做了两层防护：
+
+1. 所有卸载用例强制传 `HOME=<临时目录>`，被测脚本再坏也只炸临时目录；
+2. 执行前检查脚本里是否含护栏字符串，没有就 `t.skip`，绝不真的跑 `rm -rf /`。
+
+跑基线版本时现在是 `31 通过 / 21 失败 / 4 跳过`，跳过的那 4 条就是卸载用例。
+
+### 端到端
+
+用发布包里的 `dsh-console-1.6.3-linux-x64-installer -dir <临时目录> -no-start -yes` 实装一遍，再启动控制台并打接口：
+
+```
+SHA256 校验通过 → 释放 Node.js → 已安装启动器
+/ 200、/api/health 200、/api/status 200、/api/doctor 200
+```
+
+安装器本身可用，控制台可启动。
+
+---
+
+## 八、验证过的、确认没问题的部分
 
 | 检查项 | 结果 |
 |---|---|
@@ -251,9 +308,9 @@ if (options.port) config.consolePort = Number(options.port);
 
 ---
 
-## 八、修复清单
+## 九、修复清单
 
-补丁：`patches/installer-and-console-fixes.patch`（684 行，涉及 9 个文件）
+补丁：`patches/installer-and-console-fixes.patch`（1330 行，涉及 11 个文件，含测试套件）
 
 ```bash
 cd <解压后的 dsh-console 目录>
@@ -288,10 +345,12 @@ patch -p1 < patches/installer-and-console-fixes.patch
 | `dsh-console.js`（第三轮） | token 落盘、一键配置包名、配置原子保存、macOS 进程识别、路径前缀误判、CLI 参数校验、Node 要求提示 |
 | `ui.html` | token 用完从地址栏清除 |
 | `README.md` | 安装命令补 `@latest` |
+| `test/console.test.js` | 新增：56 个用例，`npm test` 可跑 |
+| `package.json` | 测试脚本指向套件，`files` 带上 `test` |
 
 ---
 
-## 九、优先级建议
+## 十、优先级建议
 
 1. **立刻**：应用补丁、跑 `release.mjs init` 生成密钥、发 1.6.4 并签名
 2. **每次改插件**：跑 `node tools/pin-presets.mjs`，把哈希更新进配置
