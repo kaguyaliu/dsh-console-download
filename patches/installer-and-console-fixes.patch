@@ -1,6 +1,6 @@
 diff -ruN a/bootstrap.ps1 b/bootstrap.ps1
---- a/bootstrap.ps1	2026-12-11 01:26:49.140216536 +0800
-+++ b/bootstrap.ps1	2026-12-11 01:26:49.146216527 +0800
+--- a/bootstrap.ps1	2026-12-11 01:33:52.592562620 +0800
++++ b/bootstrap.ps1	2026-12-11 01:33:52.598562611 +0800
 @@ -57,7 +57,10 @@
          if ($Actual -ne $Expected.ToLower()) { throw "Node.js 安装包 SHA256 校验失败" }
          Write-Host "[bootstrap] SHA256 校验通过"
@@ -14,8 +14,8 @@ diff -ruN a/bootstrap.ps1 b/bootstrap.ps1
  
      if (Test-Path $Dest) { Remove-Item $Dest -Recurse -Force }
 diff -ruN a/bootstrap.sh b/bootstrap.sh
---- a/bootstrap.sh	2026-12-11 01:26:49.141216534 +0800
-+++ b/bootstrap.sh	2026-12-11 01:26:49.146216527 +0800
+--- a/bootstrap.sh	2026-12-11 01:33:52.592562620 +0800
++++ b/bootstrap.sh	2026-12-11 01:33:52.598562611 +0800
 @@ -39,19 +39,53 @@
    esac
    NODE_VERSION="v24.9.0"
@@ -77,8 +77,8 @@ diff -ruN a/bootstrap.sh b/bootstrap.sh
    NODE_BIN="$NODE_DIR/bin"
    say "已准备 Node.js $NODE_VERSION"
 diff -ruN a/dsh-console.js b/dsh-console.js
---- a/dsh-console.js	2026-12-11 01:26:49.143216531 +0800
-+++ b/dsh-console.js	2026-12-11 01:26:49.148216523 +0800
+--- a/dsh-console.js	2026-12-11 01:33:52.594562617 +0800
++++ b/dsh-console.js	2026-12-11 01:33:52.600562608 +0800
 @@ -34,6 +34,12 @@
  const UPDATE_DIR = path.join(HOME, "update");
  const UPDATE_STATE_FILE = path.join(HOME, "update-state.json");
@@ -433,7 +433,16 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      `端口 ${config.port}: ${owner ? `PID ${owner}` : "空闲"}`,
      `安装任务: ${install.running ? "进行中" : "无"}`,
    ];
-@@ -1887,6 +1976,48 @@
+@@ -1856,6 +1945,8 @@
+     checkedAt: state.checkedAt || 0,
+     lastError: state.lastError || "",
+     appliedAt: state.appliedAt || 0,
++    holdVersion: state.holdVersion || "",
++    holdUntil: state.holdUntil || 0,
+     backupVersion: backup.version || "",
+     backupAt: backup.at || 0,
+   };
+@@ -1887,6 +1978,55 @@
    });
  }
  
@@ -479,10 +488,17 @@ diff -ruN a/dsh-console.js b/dsh-console.js
 +  }
 +}
 +
++function restartArgs() {
++  // 命令行里给的 --port/--host 不会写回配置。更新后重启如果不把它们带上，
++  // 控制台会跑回配置里的端口，用户原来那个地址就失联了。
++  const argv = process.argv.slice(2);
++  return argv[0] === "serve" ? argv.slice(1) : [];
++}
++
  async function performUpdate(config, release, tag) {
    const assets = release.assets || [];
    const asset = assets.find((item) => /dsh-console-.*\.tar\.gz$/.test(item.name || ""));
-@@ -1906,23 +2037,28 @@
+@@ -1906,23 +2046,28 @@
    }
    if (!downloaded) throw new Error("下载更新包失败");
    const sumsAsset = assets.find((item) => /SHA256SUMS$/.test(item.name || ""));
@@ -522,7 +538,67 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    const roots = fs.readdirSync(stage).map((name) => path.join(stage, name)).filter((dir) => fs.existsSync(path.join(dir, "dsh-console.js")));
    if (!roots.length) throw new Error("更新包结构不正确");
    const appDir = __dirname;
-@@ -2079,8 +2215,14 @@
+@@ -1943,7 +2088,7 @@
+   const applyScript = path.join(UPDATE_DIR, "apply.js");
+   const restartMode = isSystemdManaged() ? "systemd" : "spawn";
+   fs.writeFileSync(applyScript, APPLY_SCRIPT, "utf8");
+-  const child = spawn(process.execPath, [applyScript, appDir, roots[0], restartMode], {
++  const child = spawn(process.execPath, [applyScript, appDir, roots[0], restartMode, ...restartArgs()], {
+     detached: true,
+     stdio: "ignore",
+     cwd: HOME,
+@@ -1965,6 +2110,11 @@
+     if (!tag) throw new Error("更新源返回的版本号无效");
+     writeUpdateState({ latest: tag, checkedAt: Date.now(), lastError: "" });
+     if (!isNewer(tag, VERSION)) return updateState();
++    const held = readJson(UPDATE_STATE_FILE, {}) || {};
++    if (!manual && held.holdVersion === tag && Date.now() < (held.holdUntil || 0)) {
++      log(`已回滚过的版本 ${tag}，24 小时内不再自动升级（可手动更新）`);
++      return updateState();
++    }
+     if ((config.updateMode || "force") !== "force" && !manual) {
+       log("发现新版本 " + tag + "，已按“提示后更新”策略等待确认");
+       return updateState();
+@@ -1999,13 +2149,19 @@
+   const restartMode = isSystemdManaged() ? "systemd" : "spawn";
+   const applyScript = path.join(UPDATE_DIR, "apply.js");
+   fs.writeFileSync(applyScript, APPLY_SCRIPT, "utf8");
+-  const child = spawn(process.execPath, [applyScript, __dirname, backupDir, restartMode], {
++  const child = spawn(process.execPath, [applyScript, __dirname, backupDir, restartMode, ...restartArgs()], {
+     detached: true,
+     stdio: "ignore",
+     cwd: HOME,
+     env: { ...process.env },
+   });
+   child.unref();
++  // 回滚后必须压住自动更新：否则重启 5 秒后 checkForUpdate 又把它升级回去，
++  // 用户看到的“回滚成功”会立刻被推翻。
++  writeUpdateState({
++    holdVersion: VERSION,
++    holdUntil: Date.now() + 24 * 60 * 60 * 1000,
++  });
+   log("正在回滚到 " + backup.version + "...");
+   setTimeout(() => process.exit(restartMode === "systemd" ? 1 : 0), 500);
+   return { version: backup.version };
+@@ -2015,7 +2171,7 @@
+ const fs = require("fs");
+ const path = require("path");
+ const { spawn } = require("child_process");
+-const [appDir, stageDir, mode] = process.argv.slice(2);
++const [appDir, stageDir, mode, ...extraArgs] = process.argv.slice(2);
+ function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
+ (async () => {
+   await sleep(1200);
+@@ -2027,7 +2183,7 @@
+   const out = fs.openSync(logFile, "a");
+   fs.writeSync(out, "[" + new Date().toISOString() + "] 应用更新到 " + appDir + "\n");
+   if (mode === "spawn") {
+-    const child = spawn(process.execPath, [path.join(appDir, "dsh-console.js"), "serve"], {
++    const child = spawn(process.execPath, [path.join(appDir, "dsh-console.js"), "serve", ...extraArgs], {
+       cwd: appDir, detached: true, stdio: ["ignore", out, out], env: process.env,
+     });
+     child.on("error", (error) => {
+@@ -2079,8 +2235,14 @@
  }
  
  async function serve(config, options) {
@@ -539,7 +615,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    const server = await startConsole(config);
    log(`DSH Console ${VERSION}`);
    log(`控制台: http://${config.consoleHost}:${config.consolePort}/?token=${config.token}`);
-@@ -2253,6 +2395,8 @@
+@@ -2253,6 +2415,8 @@
    stopProxyAction,
    isValidHost,
    isValidPort,
@@ -549,8 +625,8 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    LOG_FILE,
    HOME,
 diff -ruN a/install.ps1 b/install.ps1
---- a/install.ps1	2026-12-11 01:26:49.143216531 +0800
-+++ b/install.ps1	2026-12-11 01:26:49.148216523 +0800
+--- a/install.ps1	2026-12-11 01:33:52.594562617 +0800
++++ b/install.ps1	2026-12-11 01:33:52.600562608 +0800
 @@ -49,6 +49,6 @@
  
  Write-Host "[dsh-console] 已安装: $Wrapper"
@@ -560,8 +636,8 @@ diff -ruN a/install.ps1 b/install.ps1
  Write-Host "  2) 新开终端运行: dsh-console"
  Write-Host "  3) 打开终端里打印的带 token 地址"
 diff -ruN a/install.sh b/install.sh
---- a/install.sh	2026-12-11 01:26:49.143216531 +0800
-+++ b/install.sh	2026-12-11 01:26:49.148216523 +0800
+--- a/install.sh	2026-12-11 01:33:52.594562617 +0800
++++ b/install.sh	2026-12-11 01:33:52.600562608 +0800
 @@ -46,6 +46,6 @@
  fi
  
@@ -571,8 +647,8 @@ diff -ruN a/install.sh b/install.sh
  say "  2) 启动控制台: dsh-console"
  say "  3) 打开终端里打印的带 token 地址"
 diff -ruN a/package.json b/package.json
---- a/package.json	2026-12-11 01:26:49.143216531 +0800
-+++ b/package.json	2026-12-11 01:26:49.148216523 +0800
+--- a/package.json	2026-12-11 01:33:52.594562617 +0800
++++ b/package.json	2026-12-11 01:33:52.600562608 +0800
 @@ -12,7 +12,8 @@
      "bootstrap.sh",
      "bootstrap.ps1",
@@ -584,8 +660,8 @@ diff -ruN a/package.json b/package.json
    "engines": {
      "node": ">=18"
 diff -ruN a/presets/plugins.json b/presets/plugins.json
---- a/presets/plugins.json	2026-12-11 01:26:49.143216531 +0800
-+++ b/presets/plugins.json	2026-12-11 01:26:49.148216523 +0800
+--- a/presets/plugins.json	2026-12-11 01:33:52.595562616 +0800
++++ b/presets/plugins.json	2026-12-11 01:33:52.600562608 +0800
 @@ -7,24 +7,29 @@
        "label": "SkillHub 技能市场"
      },
@@ -627,8 +703,8 @@ diff -ruN a/presets/plugins.json b/presets/plugins.json
      {
        "spec": "@ebony-vinyl/dsh-our-free-model@3.0.1",
 diff -ruN a/README.md b/README.md
---- a/README.md	2026-12-11 01:26:49.143216531 +0800
-+++ b/README.md	2026-12-11 01:26:49.148216523 +0800
+--- a/README.md	2026-12-11 01:33:52.595562616 +0800
++++ b/README.md	2026-12-11 01:33:52.600562608 +0800
 @@ -8,7 +8,7 @@
  ## 环境要求
  
@@ -640,8 +716,8 @@ diff -ruN a/README.md b/README.md
  ## 快速开始
 diff -ruN a/test/console.test.js b/test/console.test.js
 --- a/test/console.test.js	1970-01-01 07:30:00.000000000 +0730
-+++ b/test/console.test.js	2026-12-11 01:26:49.148216523 +0800
-@@ -0,0 +1,610 @@
++++ b/test/console.test.js	2026-12-11 01:33:52.600562608 +0800
+@@ -0,0 +1,627 @@
 +#!/usr/bin/env node
 +/**
 + * DSH Console 测试套件。
@@ -846,6 +922,23 @@ diff -ruN a/test/console.test.js b/test/console.test.js
 +    assert.ok(args.includes("--public-url"));
 +    assert.ok(args.includes("http://dsh.example.com"));
 +    assert.ok(args.includes("--trusted-host"));
++  });
++
++  test("更新后重启会带上 serve 的参数", () => {
++    // 这是端到端跑出来的问题：更新重启后掉回默认端口，原地址失联
++    const src = fs.readFileSync(path.join(APP, "dsh-console.js"), "utf8");
++    assert.match(src, /function restartArgs\(\)/);
++    assert.match(src, /\.\.\.restartArgs\(\)/);
++    assert.match(src, /const \[appDir, stageDir, mode, \.\.\.extraArgs\]/);
++    assert.match(src, /"serve", \.\.\.extraArgs/);
++  });
++
++  test("回滚后会压住自动更新，不会立刻被升回去", () => {
++    // 端到端复现过：回滚成功 5 秒后 checkForUpdate 又升级回去
++    const src = fs.readFileSync(path.join(APP, "dsh-console.js"), "utf8");
++    assert.match(src, /holdVersion/);
++    assert.match(src, /holdUntil/);
++    assert.match(src, /24 小时内不再自动升级/);
 +  });
 +
 +  test("老版本 dsh 不加新参数", () => {
@@ -1254,8 +1347,8 @@ diff -ruN a/test/console.test.js b/test/console.test.js
 +});
 \ No newline at end of file
 diff -ruN a/ui.html b/ui.html
---- a/ui.html	2026-12-11 01:26:49.143216531 +0800
-+++ b/ui.html	2026-12-11 01:26:49.148216523 +0800
+--- a/ui.html	2026-12-11 01:33:52.595562616 +0800
++++ b/ui.html	2026-12-11 01:33:52.600562608 +0800
 @@ -707,7 +707,14 @@
    "use strict";
  
@@ -1273,8 +1366,8 @@ diff -ruN a/ui.html b/ui.html
    var state = { status: null, config: null, proxy: null, page: "service", logsTimer: null, pluginTimer: null };
  
 diff -ruN a/uninstall.sh b/uninstall.sh
---- a/uninstall.sh	2026-12-11 01:26:49.143216531 +0800
-+++ b/uninstall.sh	2026-12-11 01:26:49.148216523 +0800
+--- a/uninstall.sh	2026-12-11 01:33:52.595562616 +0800
++++ b/uninstall.sh	2026-12-11 01:33:52.600562608 +0800
 @@ -4,10 +4,49 @@
  
  PREFIX="${DSH_CONSOLE_PREFIX:-$HOME/.local/share/dsh-console}"

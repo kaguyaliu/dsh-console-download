@@ -3,7 +3,7 @@
 DeepSeek Harness 的独立控制台：既可以在**桌面窗口**里使用，也可以直接用**浏览器**访问。
 
 > 作者：辉夜 · 邮箱：jmagi563ckbz1@163.com
-> 最新版本：**1.6.3**
+> 最新版本：**1.6.4**
 
 本仓库只放安装包、截图与自动更新说明，**不含源代码**。
 
@@ -22,9 +22,9 @@ DeepSeek Harness 的独立控制台：既可以在**桌面窗口**里使用，�
 
 | 平台 | 文件 | 说明 |
 |---|---|---|
-| Windows 10/11 x64 | `dsh-console-1.6.3-setup.exe` | 安装向导，自动下载并校验 Node.js |
-| Linux x64 | `dsh-console-1.6.3-linux-x64-installer` | 单文件安装器，自动下载并校验 Node.js |
-| Windows / Linux 通用 | `dsh-console-1.6.3.zip` / `.tar.gz` | 需自备 Node.js 24.9+ |
+| Windows 10/11 x64 | `dsh-console-1.6.4-setup.exe` | 安装向导，自动下载并校验 Node.js |
+| Linux x64 | `dsh-console-1.6.4-linux-x64-installer` | 单文件安装器，自动下载并校验 Node.js |
+| Windows / Linux 通用 | `dsh-console-1.6.4.zip` / `.tar.gz` | 需自备 Node.js 24.9+ |
 
 校验值见 `SHA256SUMS`。
 
@@ -42,7 +42,7 @@ DeepSeek Harness 的独立控制台：既可以在**桌面窗口**里使用，�
 
 ## Windows 安装
 
-1. 下载 `dsh-console-1.6.3-setup.exe` 并双击运行
+1. 下载 `dsh-console-1.6.4-setup.exe` 并双击运行
 2. 安装向导自动下载 Node.js 24.9，校验 SHA256 后释放
 3. 创建桌面快捷方式、开始菜单项和软件图标
 4. 启动后首次点击「开始一键配置」，安装 DeepSeek Harness 与推荐插件
@@ -52,8 +52,8 @@ DeepSeek Harness 的独立控制台：既可以在**桌面窗口**里使用，�
 ## Linux 安装
 
 ```bash
-chmod +x dsh-console-1.6.3-linux-x64-installer
-./dsh-console-1.6.3-linux-x64-installer
+chmod +x dsh-console-1.6.4-linux-x64-installer
+./dsh-console-1.6.4-linux-x64-installer
 ```
 
 安装器会：
@@ -66,8 +66,8 @@ chmod +x dsh-console-1.6.3-linux-x64-installer
 也可以使用通用包手动运行：
 
 ```bash
-tar -xzf dsh-console-1.6.3.tar.gz
-cd dsh-console-1.6.3
+tar -xzf dsh-console-1.6.4.tar.gz
+cd dsh-console-1.6.4
 npm install -g @deepseek-ai/dsh@latest
 node dsh-console.js serve
 ```
