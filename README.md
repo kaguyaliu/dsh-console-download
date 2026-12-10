@@ -18,16 +18,32 @@ DeepSeek Harness 的独立 Web 控制台，支持 Windows / Linux / macOS。
 
 ## 安装
 
-1. 安装 Node.js 24.9+
-2. 安装 DeepSeek Harness：`npm install -g @deepseek-ai/dsh`
-3. 解压后运行：
-   - Windows：`install.ps1`，或 `node dsh-console.js serve`
-   - Linux/macOS：`./install.sh`，或 `node dsh-console.js serve`
+### Windows
+
+1. 下载并运行 `dsh-console-1.6.1-setup.exe`
+2. 安装向导会自动下载并校验 Node.js，释放到本地目录
+3. 完成后启动控制台，首次点击「开始一键配置」安装 DSH 与推荐插件（需要联网）
+
+### Linux x64
+
+```bash
+chmod +x dsh-console-1.6.1-linux-x64-installer
+./dsh-console-1.6.1-linux-x64-installer
+```
+
+安装向导会自动下载并校验 Node.js，创建 `~/.local/bin/dsh-console` 与桌面入口。
+
+### 通用包（需要已有 Node.js 24.9+）
+
+```bash
+npm install -g @deepseek-ai/dsh
+node dsh-console.js serve
+```
 
 ## 自动更新
 
 控制台启动后会自动检查本仓库的最新 Release：
-- 有新版本时强制下载、校验、替换并重启
+- 默认强制下载、校验、替换并重启；可在设置页改为“提示后更新”
 - 无需手动操作；更新源仅为本仓库
 - 可通过环境变量 `DSH_CONSOLE_DISABLE_UPDATE=1` 临时关闭（调试用）
 
