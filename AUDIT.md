@@ -6,6 +6,8 @@
 
 整体结论：主程序的鉴权和路径处理做得比较扎实，**没有发现可直接远程利用的漏洞**；问题集中在更新链路、安装脚本的校验降级，以及一批会导致用户卡住的可用性缺陷。
 
+第二轮已把 14 项全部处理完，补丁 `patches/installer-and-console-fixes.patch` 覆盖 7 个文件。
+
 ---
 
 ## 一、严重（已修）
@@ -96,7 +98,7 @@ npm error notarget No matching version found for @deepseek-ai/dsh@*.
 
 ---
 
-## 四、观察项（未改，建议跟进）
+## 四、低危（已修，第二轮）
 
 ### 9. 插件供应链未固定
 
@@ -108,21 +110,29 @@ https://gitee.com/kaguyaliu/dsh-plugins/raw/main/plugins/dsh-better-sidebar-0.33
 
 分支是浮动的，内容可随时被改，且没有任何哈希校验。插件以当前用户权限运行，能读文件、执行命令。
 
-建议：改为按 tag 固定，并在 preset 里记录 tgz 的 SHA256，安装前校验。
+**已修**：全部改为按 commit sha 固定（`/raw/7e756890878871b2bf0d088625d196b8cecae27d/`，写死即可永久不变），并写入 `sha256` 字段。安装前先下载到 `~/.dsh-console/plugin-cache/` 校验哈希，一致才装、不一致直接丢弃并记失败。缺 `sha256` 的项会打警告，不静默放行。
+
+维护用 `tools/pin-presets.mjs`：自动查 HEAD、把 `main` 换成 commit sha、下载算哈希写回配置，`--check` 模式可放进 CI。
 
 ### 10. 部分安装状态下会误判「已就绪」
 
 `detectDsh()` 判定就绪的依据是「入口文件存在 + 能读到版本」。实测 npm 安装到一半时，`package.json` 已落盘但 `lib/bin.js` 还没写入，此时 `/api/status` 已经报 `dshReady: true` 和版本号。
 
-建议：就绪判定同时要求入口文件存在且 `--version` 能跑通。
+**已修**：`detectDsh()` 现在要求拿到合法版本号才算就绪。同时收紧了 `dshVersionOf()`——原来直接取输出最后一行，残缺安装抛的 `Error: Cannot find module` 会被当成版本号，于是照样报就绪。现在只认 `\d+.\d+.\d+` 形式，且要求退出码为 0。
+
+实测：把 `dshPath` 指向一个会抛异常的 js，改前 `dshReady: true`，改后 `false` 并给出可操作提示。
 
 ### 11. 入口路径缓存 60 秒且不失效
 
 `dshEntryCache` 缓存 60 秒，期间卸载或更新 dsh 不会让缓存失效。影响很小，但排查问题时容易误判。
 
+**已修**：命中缓存前先确认入口文件仍存在，不存在即作废；版本探测失败时也主动清缓存。
+
 ### 12. `parseCookies` 遇畸形输入抛异常
 
 `decodeURIComponent` 在 cookie 含非法百分号编码时抛 `URIError`。已被外层 `route().catch` 兜住返回 500，不至于崩溃，但会更像一个故障。
+
+**已修**：随第 13 条一并移除——`parseCookies` 整个函数不再存在，问题自然消失。
 
 ### 13. Cookie 鉴权是死代码
 
@@ -130,9 +140,17 @@ https://gitee.com/kaguyaliu/dsh-plugins/raw/main/plugins/dsh-better-sidebar-0.33
 
 影响：无安全风险（反而更安全，没有 cookie 就没有 CSRF 面），只是代码残留。
 
+**已修**：删掉 cookie 分支，`authorized()` 只认 `x-dsh-console-token` 请求头。
+
+实测：请求头带 token → 200；只带同名 cookie → 401（改前是 200）；畸形 cookie（`a=%zz`）→ 200 不再 500。
+
 ### 14. 更新解压未校验归档结构
 
 `tar -xzf` 直接解压到 stage 目录。GNU tar 会跳过绝对路径和 `..` 成员，实际风险有限；但既然是更新链路，建议加一层「解压后仅允许预期文件名」的白名单。
+
+**已修**：新增 `assertArchiveSafe()`，解压后遍历整棵树，拒绝符号链接、设备/管道等非常规文件、越出 stage 的相对路径。
+
+实测：正常包通过；塞一个指向 `/etc/passwd` 的软链，被拦下并报出文件名。
 
 ---
 
@@ -154,14 +172,27 @@ https://gitee.com/kaguyaliu/dsh-plugins/raw/main/plugins/dsh-better-sidebar-0.33
 
 ## 六、修复清单
 
-补丁：`patches/installer-and-console-fixes.patch`（260 行，涉及 6 个文件）
+补丁：`patches/installer-and-console-fixes.patch`（453 行，涉及 7 个文件）
 
 ```bash
 cd <解压后的 dsh-console 目录>
 patch -p1 < patches/installer-and-console-fixes.patch
 ```
 
-已验证：补丁可在 1.6.3 原始发行包上干净应用，应用后 `sh -n` 与 `node --check` 全部通过。
+已验证：补丁可在 1.6.3 原始发行包上干净应用，应用后 `sh -n`、`node --check`、`plugins.json` JSON 解析全部通过。
+
+第二轮的实测记录：
+
+| 场景 | 结果 |
+|---|---|
+| 请求头带 token | 200 |
+| 只带同名 cookie | 401（改前放行） |
+| 畸形 cookie `a=%zz` | 200（改前 500） |
+| 残缺 dsh 入口的 `dshReady` | false（改前 true） |
+| 未安装 dsh 的 `dshReady` | false，提示「未找到 dsh」 |
+| 更新包含符号链接 | 拒绝并报文件名 |
+| 插件哈希与配置比对 | 一致；错误哈希会被拒 |
+| `/api/status` `/api/config` `/api/health` `/` 冒烟 | 全 200，日志无异常 |
 
 | 文件 | 修改 |
 |---|---|
@@ -170,13 +201,17 @@ patch -p1 < patches/installer-and-console-fixes.patch
 | `bootstrap.ps1` | 校验失败改为拒绝安装 |
 | `uninstall.sh` | rm 护栏、精确停进程、清理桌面项 |
 | `install.sh` / `install.ps1` | npm 命令改 `@latest` |
+| `presets/plugins.json` | 插件地址钉到 commit sha，补 sha256 |
+| `tools/pin-presets.mjs` | 新增：自动钉版本 + 算哈希（`--check` 可进 CI） |
+| `dsh-console.js`（第二轮） | cookie 死分支移除、就绪判定加版本探测、入口缓存自校验、更新包解压加结构白名单、插件安装前校验哈希 |
 
 ---
 
 ## 七、优先级建议
 
 1. **立刻**：应用补丁、跑 `release.mjs init` 生成密钥、发 1.6.4 并签名
-2. **本周**：插件源固定到 tag + 记录哈希
-3. **有余力**：就绪判定加 `--version` 探测；清理 cookie 死代码
+2. **每次改插件**：跑 `node tools/pin-presets.mjs`，把哈希更新进配置
+
+代码里已无待修项。剩下的只有发布流程上的顺序要求：新包必须用同一把私钥签名，否则老客户端会拒绝更新。
 
 代码签名证书（Authenticode）优先级最低——清单签名已经覆盖了最危险的攻击面，exe 签名只影响首次安装的观感。

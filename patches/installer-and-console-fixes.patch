@@ -1,6 +1,6 @@
 diff -ruN a/bootstrap.ps1 b/bootstrap.ps1
---- a/bootstrap.ps1	2026-12-11 01:10:31.117731785 +0800
-+++ b/bootstrap.ps1	2026-12-11 01:10:31.121731779 +0800
+--- a/bootstrap.ps1	2026-12-11 01:16:03.728216388 +0800
++++ b/bootstrap.ps1	2026-12-11 01:16:03.734216379 +0800
 @@ -57,7 +57,10 @@
          if ($Actual -ne $Expected.ToLower()) { throw "Node.js 安装包 SHA256 校验失败" }
          Write-Host "[bootstrap] SHA256 校验通过"
@@ -14,8 +14,8 @@ diff -ruN a/bootstrap.ps1 b/bootstrap.ps1
  
      if (Test-Path $Dest) { Remove-Item $Dest -Recurse -Force }
 diff -ruN a/bootstrap.sh b/bootstrap.sh
---- a/bootstrap.sh	2026-12-11 01:10:31.117731785 +0800
-+++ b/bootstrap.sh	2026-12-11 01:10:31.121731779 +0800
+--- a/bootstrap.sh	2026-12-11 01:16:03.728216388 +0800
++++ b/bootstrap.sh	2026-12-11 01:16:03.734216379 +0800
 @@ -39,19 +39,53 @@
    esac
    NODE_VERSION="v24.9.0"
@@ -77,8 +77,8 @@ diff -ruN a/bootstrap.sh b/bootstrap.sh
    NODE_BIN="$NODE_DIR/bin"
    say "已准备 Node.js $NODE_VERSION"
 diff -ruN a/dsh-console.js b/dsh-console.js
---- a/dsh-console.js	2026-12-11 01:10:31.118731783 +0800
-+++ b/dsh-console.js	2026-12-11 01:10:31.124731774 +0800
+--- a/dsh-console.js	2026-12-11 01:16:03.731216384 +0800
++++ b/dsh-console.js	2026-12-11 01:16:03.736216376 +0800
 @@ -34,6 +34,12 @@
  const UPDATE_DIR = path.join(HOME, "update");
  const UPDATE_STATE_FILE = path.join(HOME, "update-state.json");
@@ -92,7 +92,64 @@ diff -ruN a/dsh-console.js b/dsh-console.js
  const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
  let updateBusy = false;
  const STATE_FILE = path.join(HOME, "state.json");
-@@ -713,7 +719,11 @@
+@@ -230,7 +236,11 @@
+     if (!fs.existsSync(config.dshPath)) throw new Error(`dshPath 不存在: ${config.dshPath}`);
+     return config.dshPath.endsWith(".js") ? { js: config.dshPath } : { exe: config.dshPath };
+   }
+-  if (dshEntryCache.entry && Date.now() - dshEntryCache.at < 60000) return dshEntryCache.entry;
++  if (dshEntryCache.entry && Date.now() - dshEntryCache.at < 60000) {
++    const cachedPath = dshEntryCache.entry.js || dshEntryCache.entry.exe;
++    if (!cachedPath || fs.existsSync(cachedPath)) return dshEntryCache.entry;
++    dshEntryCache = { at: 0, entry: null }; // 文件已消失（卸载/移动），缓存作废
++  }
+   const nodeDir = path.dirname(process.execPath);
+   const localCandidates = [
+     path.join(nodeDir, "..", "lib", "node_modules", "@deepseek-ai", "dsh", "lib", "bin.js"),
+@@ -305,7 +315,8 @@
+   if (entry.js) {
+     try {
+       const packageFile = path.join(path.dirname(entry.js), "..", "package.json");
+-      version = String(JSON.parse(fs.readFileSync(packageFile, "utf8")).version || "");
++      const raw = String(JSON.parse(fs.readFileSync(packageFile, "utf8")).version || "");
++      if (/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(raw)) version = raw;
+     } catch {
+       /* 回退到命令行 */
+     }
+@@ -314,7 +325,10 @@
+     const command = dshCommand(entry, ["--version"]);
+     const result = spawnSync(command.cmd, command.args, { encoding: "utf8", windowsHide: true, timeout: 15000 });
+     const text = `${result.stdout || ""}${result.stderr || ""}`.trim();
+-    version = text.split(/\r?\n/).pop() || "";
++    // 只认真正的语义化版本号。残缺安装会在 stderr 抛 Error，若直接取最后一行
++    // 会把错误信息当成版本号，导致“装坏了”仍判定为就绪。
++    const matched = text.match(/\b(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)\b/);
++    version = result.status === 0 && matched ? matched[1] : "";
+   }
+   versionCache.set(key, { mtime, version, at: Date.now() });
+   return version;
+@@ -323,7 +337,20 @@
+ function detectDsh(config) {
+   try {
+     const entry = resolveDshEntry(config);
+-    return { ok: true, path: entry.js || entry.exe, version: dshVersionOf(entry), error: "" };
++    const version = dshVersionOf(entry);
++    // 入口文件存在不等于装好了：npm 装到一半时 lib/bin.js 已有尺寸但内容不全、
++    // 或入口指向残缺安装，--version 会失败或返回空。此时必须报未就绪，
++    // 否则 UI 会显示“可以使用”，点下去才炸。
++    if (!version) {
++      dshEntryCache = { at: 0, entry: null }; // 入口不可用，别让它继续被缓存命中
++      return {
++        ok: false,
++        path: entry.js || entry.exe,
++        version: "",
++        error: `找到 dsh 入口 ${entry.js || entry.exe}，但取不到版本号，安装可能不完整或文件已损坏。建议重新执行 npm install -g @deepseek-ai/dsh@latest`,
++      };
++    }
++    return { ok: true, path: entry.js || entry.exe, version, error: "" };
+   } catch (error) {
+     return { ok: false, path: "", version: "", error: error.message };
+   }
+@@ -713,7 +740,11 @@
    ensureHome();
    fs.writeFileSync(INSTALL_LOG, "");
    const fd = fs.openSync(INSTALL_LOG, "a");
@@ -105,7 +162,76 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    let cmd = npm;
    let argv = args;
    if (IS_WIN && /\.(cmd|bat)$/i.test(npm)) {
-@@ -1657,8 +1667,9 @@
+@@ -913,14 +944,42 @@
+     log("备份 profile 失败: " + error.message);
+   }
+   const preset = options.plugins === false ? { plugins: [] } : loadPreset();
++  const pluginDir = path.join(HOME, "plugin-cache");
+   for (const plugin of preset.plugins) {
+     if (!plugin || !plugin.spec) continue;
+-    log(`安装插件 ${plugin.label || plugin.spec} ...`);
++    let spec = plugin.spec;
++    // 插件以当前用户权限运行，等于代码执行。远端 tarball 必须固定哈希：
++    // 有 sha256 就先下载校验，从本地文件装，避免装到被替换过的包。
++    if (/^https?:\/\//i.test(spec)) {
++      if (!plugin.sha256) {
++        log(`  警告: ${plugin.label || spec} 未固定 sha256，无法防篡改，建议用 tools/pin-presets.mjs 生成`);
++      } else {
++        fs.mkdirSync(pluginDir, { recursive: true });
++        const local = path.join(pluginDir, `${plugin.sha256.slice(0, 12)}-${path.basename(new URL(spec).pathname)}`);
++        if (!fs.existsSync(local) || sha256File(local) !== plugin.sha256) {
++          log(`  下载 ${plugin.label || spec} ...`);
++          fs.rmSync(local, { force: true });
++          if (!downloadWithCurl(spec, local)) {
++            result.failed.push({ spec, error: "下载失败" });
++            log(`  FAIL ${plugin.label || spec}（下载失败）`);
++            continue;
++          }
++        }
++        if (sha256File(local) !== plugin.sha256) {
++          fs.rmSync(local, { force: true });
++          result.failed.push({ spec, error: "sha256 校验失败" });
++          log(`  FAIL ${plugin.label || spec}（sha256 校验失败，已丢弃）`);
++          continue;
++        }
++        spec = local;
++      }
++    }
++    log(`安装插件 ${plugin.label || spec} ...`);
+     const before = new Set(Object.keys(readProfileDependencies(profileDir)));
+-    let added = runDshSync(entry, ["plugin", "--profile", "web", "add", plugin.spec], env, 600000);
++    let added = runDshSync(entry, ["plugin", "--profile", "web", "add", spec], env, 600000);
+     if (added.status !== 0) {
+       log("  重试一次 ...");
+-      added = runDshSync(entry, ["plugin", "--profile", "web", "add", plugin.spec], env, 600000);
++      added = runDshSync(entry, ["plugin", "--profile", "web", "add", spec], env, 600000);
+     }
+     if (added.status !== 0) {
+       result.failed.push({ spec: plugin.spec, error: tailText(added) });
+@@ -1288,19 +1347,10 @@
+   return crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+ }
+ 
+-function parseCookies(header) {
+-  const cookies = {};
+-  for (const part of String(header || "").split(";")) {
+-    const index = part.indexOf("=");
+-    if (index > 0) cookies[part.slice(0, index).trim()] = decodeURIComponent(part.slice(index + 1).trim());
+-  }
+-  return cookies;
+-}
+-
++// 只认请求头，不认 cookie：cookie 会自动随跨站请求发送，一旦启用就引入 CSRF 面。
++// 前端把 token 存在 sessionStorage 并显式放进 x-dsh-console-token 头。
+ function authorized(req, config) {
+-  const header = req.headers["x-dsh-console-token"];
+-  if (safeEqual(header, config.token)) return true;
+-  return safeEqual(parseCookies(req.headers.cookie)["dsh_console_token"], config.token);
++  return safeEqual(req.headers["x-dsh-console-token"], config.token);
+ }
+ 
+ function sendJson(res, code, payload) {
+@@ -1657,8 +1707,9 @@
      "",
      "[Service]",
      "Type=simple",
@@ -117,7 +243,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      "Restart=on-failure",
      "RestartSec=3",
      "",
-@@ -1887,6 +1898,29 @@
+@@ -1887,6 +1938,46 @@
    });
  }
  
@@ -144,10 +270,27 @@ diff -ruN a/dsh-console.js b/dsh-console.js
 +  }
 +}
 +
++function assertArchiveSafe(dir) {
++  // GNU tar 会跳过绝对路径和 .. 成员，但符号链接、设备文件、超长路径仍可能落地。
++  // 更新包来自网络，解压后必须自己再确认一遍树结构。
++  const stack = [dir];
++  while (stack.length) {
++    const current = stack.pop();
++    for (const item of fs.readdirSync(current, { withFileTypes: true })) {
++      const full = path.join(current, item.name);
++      const rel = path.relative(dir, full);
++      if (rel.startsWith("..") || path.isAbsolute(rel)) throw new Error("更新包含可疑路径: " + item.name);
++      if (item.isSymbolicLink()) throw new Error("更新包含符号链接，已拒绝: " + rel);
++      if (item.isDirectory()) stack.push(full);
++      else if (!item.isFile()) throw new Error("更新包含非常规文件，已拒绝: " + rel);
++    }
++  }
++}
++
  async function performUpdate(config, release, tag) {
    const assets = release.assets || [];
    const asset = assets.find((item) => /dsh-console-.*\.tar\.gz$/.test(item.name || ""));
-@@ -1906,17 +1940,21 @@
+@@ -1906,23 +1997,28 @@
    }
    if (!downloaded) throw new Error("下载更新包失败");
    const sumsAsset = assets.find((item) => /SHA256SUMS$/.test(item.name || ""));
@@ -180,9 +323,16 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    }
    const stage = path.join(UPDATE_DIR, "stage");
    fs.rmSync(stage, { recursive: true, force: true });
+   fs.mkdirSync(stage, { recursive: true });
+   const extracted = spawnSync("tar", ["-xzf", archive, "-C", stage], { encoding: "utf8", windowsHide: true });
+   if (extracted.status !== 0) throw new Error("解压失败: " + ((extracted.stderr || "").slice(-300)));
++  assertArchiveSafe(stage);
+   const roots = fs.readdirSync(stage).map((name) => path.join(stage, name)).filter((dir) => fs.existsSync(path.join(dir, "dsh-console.js")));
+   if (!roots.length) throw new Error("更新包结构不正确");
+   const appDir = __dirname;
 diff -ruN a/install.ps1 b/install.ps1
---- a/install.ps1	2026-12-11 01:10:31.118731783 +0800
-+++ b/install.ps1	2026-12-11 01:10:31.124731774 +0800
+--- a/install.ps1	2026-12-11 01:16:03.731216384 +0800
++++ b/install.ps1	2026-12-11 01:16:03.736216376 +0800
 @@ -49,6 +49,6 @@
  
  Write-Host "[dsh-console] 已安装: $Wrapper"
@@ -192,8 +342,8 @@ diff -ruN a/install.ps1 b/install.ps1
  Write-Host "  2) 新开终端运行: dsh-console"
  Write-Host "  3) 打开终端里打印的带 token 地址"
 diff -ruN a/install.sh b/install.sh
---- a/install.sh	2026-12-11 01:10:31.118731783 +0800
-+++ b/install.sh	2026-12-11 01:10:31.124731774 +0800
+--- a/install.sh	2026-12-11 01:16:03.731216384 +0800
++++ b/install.sh	2026-12-11 01:16:03.736216376 +0800
 @@ -46,6 +46,6 @@
  fi
  
@@ -202,9 +352,52 @@ diff -ruN a/install.sh b/install.sh
 +say "  1) 安装 DeepSeek Harness: npm install -g @deepseek-ai/dsh@latest"
  say "  2) 启动控制台: dsh-console"
  say "  3) 打开终端里打印的带 token 地址"
+diff -ruN a/presets/plugins.json b/presets/plugins.json
+--- a/presets/plugins.json	2026-12-11 01:16:03.731216384 +0800
++++ b/presets/plugins.json	2026-12-11 01:16:03.736216376 +0800
+@@ -7,24 +7,29 @@
+       "label": "SkillHub 技能市场"
+     },
+     {
+-      "spec": "https://gitee.com/kaguyaliu/dsh-plugins/raw/main/plugins/dsh-better-sidebar-0.33.0.tgz",
+-      "label": "Better Sidebar 侧边栏"
++      "spec": "https://gitee.com/kaguyaliu/dsh-plugins/raw/7e756890878871b2bf0d088625d196b8cecae27d/plugins/dsh-better-sidebar-0.33.0.tgz",
++      "label": "Better Sidebar 侧边栏",
++      "sha256": "6888a2ed3aa13d03bbd836a47a5073d383142dda9e079afdb6e245c7491c05da"
+     },
+     {
+-      "spec": "https://gitee.com/kaguyaliu/dsh-plugins/raw/main/plugins/dsh-budget-0.4.29.tgz",
+-      "label": "Budget 预算统计"
++      "spec": "https://gitee.com/kaguyaliu/dsh-plugins/raw/7e756890878871b2bf0d088625d196b8cecae27d/plugins/dsh-budget-0.4.29.tgz",
++      "label": "Budget 预算统计",
++      "sha256": "1dccd44ce0edc48b4be68ca13e6c35964ebdcddab5e38cb1a8e0e31fedb0e22f"
+     },
+     {
+-      "spec": "https://gitee.com/kaguyaliu/dsh-plugins/raw/main/plugins/dsh-context-0.63.0.tgz",
+-      "label": "Context 上下文增强"
++      "spec": "https://gitee.com/kaguyaliu/dsh-plugins/raw/7e756890878871b2bf0d088625d196b8cecae27d/plugins/dsh-context-0.63.0.tgz",
++      "label": "Context 上下文增强",
++      "sha256": "0ac75b190d284f46bd07f61eabdf293cd57d3097596154e8f2b8014202a84687"
+     },
+     {
+-      "spec": "https://gitee.com/kaguyaliu/dsh-plugins/raw/main/plugins/dsh-whale-girl-0.3.11.tgz",
+-      "label": "Whale Girl 看板娘"
++      "spec": "https://gitee.com/kaguyaliu/dsh-plugins/raw/7e756890878871b2bf0d088625d196b8cecae27d/plugins/dsh-whale-girl-0.3.11.tgz",
++      "label": "Whale Girl 看板娘",
++      "sha256": "924f4a97f7a01fcb5334e0db789e2b088bdd4c750b028f34c279a4b49a130bc5"
+     },
+     {
+-      "spec": "https://gitee.com/kaguyaliu/dsh-plugins/raw/main/plugins/dsh-popout-sidebar-1.0.1.tgz",
+-      "label": "Popout Sidebar 弹出侧栏"
++      "spec": "https://gitee.com/kaguyaliu/dsh-plugins/raw/7e756890878871b2bf0d088625d196b8cecae27d/plugins/dsh-popout-sidebar-1.0.1.tgz",
++      "label": "Popout Sidebar 弹出侧栏",
++      "sha256": "1efc5ffd5c88dedebd3b56675557148f9630edbc89b9b8dfdc0e5598fde109fb"
+     },
+     {
+       "spec": "@ebony-vinyl/dsh-our-free-model@3.0.1",
 diff -ruN a/uninstall.sh b/uninstall.sh
---- a/uninstall.sh	2026-12-11 01:10:31.119731782 +0800
-+++ b/uninstall.sh	2026-12-11 01:10:31.126731771 +0800
+--- a/uninstall.sh	2026-12-11 01:16:03.731216384 +0800
++++ b/uninstall.sh	2026-12-11 01:16:03.736216376 +0800
 @@ -4,10 +4,49 @@
  
  PREFIX="${DSH_CONSOLE_PREFIX:-$HOME/.local/share/dsh-console}"

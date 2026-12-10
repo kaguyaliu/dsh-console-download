@@ -2,7 +2,7 @@
 
 ## installer-and-console-fixes.patch
 
-针对 1.6.3 发行包的综合修复，涉及 6 个文件、260 行改动。
+针对 1.6.3 发行包的综合修复，涉及 7 个文件、453 行改动。
 
 应用方式：
 
@@ -19,6 +19,7 @@ patch -p1 < ../patches/installer-and-console-fixes.patch
 - `bootstrap.ps1`：拿不到官方哈希时拒绝安装，不再静默跳过
 - `uninstall.sh`：rm 安全护栏、精确停止残留进程、清理桌面菜单项
 - `install.sh` / `install.ps1`：npm 命令补 `@latest`
+- `presets/plugins.json`：插件地址钉到 commit sha，并写入 sha256
 
 背景与逐条说明见 [AUDIT.md](../AUDIT.md)。
 

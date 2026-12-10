@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "description": "作者 DSH 中使用的插件集合：新手一键配置时安装",
+  "plugins": [
+    {
+      "spec": "@cocofhu/skillhub@0.2.17",
+      "label": "SkillHub 技能市场"
+    },
+    {
+      "spec": "https://gitee.com/kaguyaliu/dsh-plugins/raw/7e756890878871b2bf0d088625d196b8cecae27d/plugins/dsh-better-sidebar-0.33.0.tgz",
+      "label": "Better Sidebar 侧边栏",
+      "sha256": "6888a2ed3aa13d03bbd836a47a5073d383142dda9e079afdb6e245c7491c05da"
+    },
+    {
+      "spec": "https://gitee.com/kaguyaliu/dsh-plugins/raw/7e756890878871b2bf0d088625d196b8cecae27d/plugins/dsh-budget-0.4.29.tgz",
+      "label": "Budget 预算统计",
+      "sha256": "1dccd44ce0edc48b4be68ca13e6c35964ebdcddab5e38cb1a8e0e31fedb0e22f"
+    },
+    {
+      "spec": "https://gitee.com/kaguyaliu/dsh-plugins/raw/7e756890878871b2bf0d088625d196b8cecae27d/plugins/dsh-context-0.63.0.tgz",
+      "label": "Context 上下文增强",
+      "sha256": "0ac75b190d284f46bd07f61eabdf293cd57d3097596154e8f2b8014202a84687"
+    },
+    {
+      "spec": "https://gitee.com/kaguyaliu/dsh-plugins/raw/7e756890878871b2bf0d088625d196b8cecae27d/plugins/dsh-whale-girl-0.3.11.tgz",
+      "label": "Whale Girl 看板娘",
+      "sha256": "924f4a97f7a01fcb5334e0db789e2b088bdd4c750b028f34c279a4b49a130bc5"
+    },
+    {
+      "spec": "https://gitee.com/kaguyaliu/dsh-plugins/raw/7e756890878871b2bf0d088625d196b8cecae27d/plugins/dsh-popout-sidebar-1.0.1.tgz",
+      "label": "Popout Sidebar 弹出侧栏",
+      "sha256": "1efc5ffd5c88dedebd3b56675557148f9630edbc89b9b8dfdc0e5598fde109fb"
+    },
+    {
+      "spec": "@ebony-vinyl/dsh-our-free-model@3.0.1",
+      "label": "免费模型提供方"
+    }
+  ]
+}
