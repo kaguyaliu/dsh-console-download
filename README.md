@@ -7,8 +7,8 @@ DeepSeek Harness 的独立 Web 控制台，支持 Windows / Linux / macOS。
 
 - 最新版：[Releases](https://gitee.com/kaguyaliu/dsh-console-download/releases/latest)
 - 文件：
-  - `dsh-console-1.4.1.zip`（Windows）
-  - `dsh-console-1.4.1.tar.gz`（Linux / macOS）
+  - `dsh-console-1.4.2.zip`（Windows）
+  - `dsh-console-1.4.2.tar.gz`（Linux / macOS）
   - `SHA256SUMS`
 
 ## 安装
