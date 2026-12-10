@@ -68,7 +68,7 @@ chmod +x dsh-console-1.6.3-linux-x64-installer
 ```bash
 tar -xzf dsh-console-1.6.3.tar.gz
 cd dsh-console-1.6.3
-npm install -g @deepseek-ai/dsh
+npm install -g @deepseek-ai/dsh@latest
 node dsh-console.js serve
 ```
 
@@ -118,7 +118,10 @@ node dsh-console.js serve
 3080 是 dsh，3088 是控制台。可在设置页修改控制台端口；dsh 端口修改后需重启 dsh。
 
 **Windows 提示未知发布者？**
-安装器暂未做代码签名，可核对 `SHA256SUMS` 后运行。
+安装器暂未做代码签名，可核对 `SHA256SUMS` 后运行。代码签名与更新清单签名的完整方案见 [SECURITY.md](SECURITY.md)。
+
+**`npm install -g @deepseek-ai/dsh` 报 ETARGET？**
+`@deepseek-ai/dsh` 目前只有预发布版本，semver 的 `*` 范围不匹配预发布版。请显式写 `@latest` 或具体版本，例如 `npm install -g @deepseek-ai/dsh@0.2.2-rc.5`。
 
 **桌面窗口为什么是 Edge/Chrome 样式？**
 桌面模式使用系统浏览器的应用窗口模式，不额外捆绑 Chromium，体积更小。
