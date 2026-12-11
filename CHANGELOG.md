@@ -1,5 +1,33 @@
 # 更新日志
 
+## 1.6.8
+
+这一版是功能实测出来的，不是读代码猜的：把 1.6.7 的发行包解到干净目录，逐个接口、逐个按钮对应的动作真跑了一遍。
+
+### 修复
+
+- **点"启动反向代理"会先把 dsh 重启一遍，然后才告诉你域名没填**。`startProxyAction()` 的顺序是：先 `getStatus` → 需要时 `startDsh`（或在参数不一致时 `stopDsh` + `startDsh`）→ 最后才进 `startProxy()` 做配置校验。也就是说，反代没配好时点一下，正在跑的 dsh 会被重启、所有会话中断，然后弹一句"请填写对外访问域名或 IP"。现在校验提前到最前面（抽成 `validateProxyConfig()`），配置不全时一个字节都不动。
+- **dsh 没装时点"更新插件"，接口先回"已开始更新"，几秒后才失败**。现在路由里先探一次 `detectDsh()`，立刻返回"未找到 dsh…"，不用等子进程退出。
+
+### 实测覆盖范围（1.6.7 发行包，干净目录）
+
+- CLI：`version`、`config`、`help`、`doctor`、`status --json`、`serve --port abc`（退出码 1 + 中文提示）
+- 只读接口：`/`、`/api/status`、`/api/doctor`、`/api/logs`、`/api/config`、`/api/plugins`、`/api/update`、`/api/diagnostics`、`/api/setup`、`/api/logs/download`
+- 鉴权：无 token 401、错 token 401、轮换后旧 token 立即失效
+- 写接口：`/api/service`（dsh 未装时给中文原因、非法 action 被拒）、`/api/config`（非法端口/非法反代端口被拒且不落盘）、`/api/logs/clear`、`/api/token/rotate`、`/api/update/check`（打真实 Gitee API）
+- 反代：起一个假上游，无凭据 401、错密码 401、正确凭据 200 且原样转发路径与 Authorization
+- 静态资源：`/assets/donate/*.jpg|png` 正常返回；`..` 与 `%2e%2e` 穿越均 404
+- 边界：`/api/logs?lines=0/-5/abc/99999` 均被夹到 10–1000；`/api/nope` 404
+- 前端一致性：JS 里 `$("id")` 引用的元素全部存在、所有 `<use href="#i-…">` 图标都有定义、导航项与页面区块一一对应
+
+### 测试
+
+用例 75 → 76，新增"反代配置不全时报反代错误而不是先去动 dsh"。
+
+```bash
+npm test   # 76 passed
+```
+
 ## 1.6.7
 
 第六轮复查。这一轮查的是"界面上有、实际不生效"和"出一次意外就丢东西"这两类问题。

@@ -583,3 +583,61 @@ node:events:497  Error: spawn dsh-no-such-xyz ENOENT   ← 退出码 1
 已把源码树的默认值改成发布公钥并重新生成补丁，现在"打补丁 → 构建"不需要额外步骤也能得到正确的公钥。重新验证：重建产物与实际发行包逐字节一致。
 
 发行包本身未变，因此没有重新签名、没有升版本号。
+
+## 十七、功能实测（2026-12-11，针对 1.6.7 发行包）
+
+不看代码，把 1.6.7 的 tar 包解到干净目录真跑一遍，逐个功能对表。
+
+### 17.1 通过的项
+
+| 类别 | 项 | 结果 |
+| --- | --- | --- |
+| CLI | `version` / `config` / `help` / `doctor` / `status --json` | 输出正常，`doctor` 在 dsh 未装时准确报"未就绪"而非误报可用 |
+| CLI | `serve --port abc` | 退出码 1，"端口必须 1-65535" |
+| 鉴权 | 无 token / 错 token | 401 + 中文提示；轮换后旧 token 立即 401、新 token 200，且已落盘 |
+| 只读接口 | status / doctor / logs / config / plugins / update / diagnostics / setup / logs/download | 全部 `ok: true` |
+| 写接口 | `/api/service` 非法 action | "action 必须为 start / stop / restart" |
+| 写接口 | `/api/config` 非法端口、非法反代端口 | 被拒且不落盘（前后对比 `host`、`proxy.enabled` 未变） |
+| 写接口 | `/api/logs/clear` | "日志已清空" |
+| 写接口 | `/api/update/check` | 打到真实 Gitee API，返回 `latest: 1.6.3`，`available: false`（当前 1.6.7 更高，不会降级） |
+| 反代 | 起假上游做端到端 | 无凭据 401、错密码 401、正确凭据 200 且原样转发路径与 `Authorization` |
+| 静态资源 | `/assets/donate/*.jpg|png` | 200，类型正确；`/assets/../config.json`、`/assets/%2e%2e/...`、目录列表均 404 |
+| 边界 | `/api/logs?lines=0 / -5 / abc / 99999` | 分别夹到 200 / 200 / 200 / 300（上限 1000），不报错 |
+| 边界 | `/api/nope` | 404 + `ok: false` |
+| 一键配置 | 用不存在的版本号触发快速失败 | 立即返回"已开始"；并发第二次被拒；12 秒后 `running: false`、`done: false`，`error` 字段带完整 npm 报错，日志落盘 |
+| 前端 | `$("id")` 引用 vs `id="…"` | 全部存在，无空引用 |
+| 前端 | `<use href="#i-…">` | 图标全部有定义 |
+| 前端 | 导航项 / 页面区块 / `pageMeta` | 六项一一对应（service、logs、plugins、settings、proxy、donate） |
+
+### 17.2 发现并修掉的问题
+
+**① 点"启动反向代理"先把 dsh 重启一遍，再报"域名没填"**
+
+实测：`POST /api/proxy {action:"start"}` 在反代配置全空时返回的是 **"未找到 dsh…"**，而不是"请先启用反向代理"——说明它先去动 dsh 了。
+
+读 `startProxyAction()` 确认顺序：
+
+```
+getStatus → 未运行则 startDsh / 已托管则参数不一致就 stopDsh+startDsh → 最后 startProxy()（才开始校验配置）
+```
+
+后果比"报错顺序难看"严重：dsh 已在跑且反代参数（`--public-url`、`--trusted-host`）与期望不一致时，用户点一下"启动反代"，dsh 被停掉重启、所有会话中断，然后才被告知"请设置 Basic Auth 用户名和密码"。
+
+修复：抽出 `validateProxyConfig()`，在 `startProxyAction()` 第一行就调用；`startProxy()` 内保留同一份校验（防止其它调用方绕过）。
+
+**② dsh 没装时"更新插件"先回成功再失败**
+
+`/api/plugins/update` 不检查前置条件直接 `spawn` 子进程，接口先回"已开始更新插件"，2 秒后状态里才出现"未找到 dsh"。改为路由里先 `detectDsh()`，立刻返回原因。
+
+### 17.3 需要注意的非代码问题
+
+`/api/update/check` 打真实 Gitee API 返回 `latest: 1.6.3`——说明 **Gitee Release 上只发布了 1.6.3**，1.6.4–1.6.8 都还没上传。仓库 `releases/` 目录里文件齐全、签名正确，但客户端读的是 Release API，因此：
+
+- 现在装的 1.6.3 用户不会收到任何更新提示；
+- 1.6.4 起引入的"必须验签"策略还没经过真实用户验证（本地端到端测过，但没走过 Gitee CDN）。
+
+这块要等发布动作，不是代码问题。
+
+### 17.4 测试与产物
+
+用例 75 → 76。1.6.8 已打包签名，回归确认：`/api/proxy` 现在返回"请先启用反向代理"，`/api/plugins/update` 立刻返回"未找到 dsh"。
