@@ -904,3 +904,36 @@ Windows 真机没有，所以能验的都验了：
 
 - SmartScreen 提示无法消除，除非买代码签名证书（年费约 €29 起，且必须硬件令牌/云 HSM）。
 - 安装器在 Windows 上的真实运行未验证：`powershell` 调用、快捷方式创建、UAC 行为都只有代码层依据。
+
+## 二十四、安装器参数对齐旧版（2026-12-12，产出 1.7.4）
+
+用户的意见是"参照之前版本的，你接手之前的版本是正常使用的"。翻回 1.6.3 的实装记录，旧安装器的调用方式是：
+
+```
+dsh-console-1.6.3-linux-x64-installer -dir <目录> -no-start -yes
+```
+
+也就是它支持指定安装目录、不启动、跳过询问。1.7.3 的 exe 只有一个 `-yes`，目录还写死在脚本里——形式像了，契约没对上。
+
+### 24.1 补了什么
+
+- `install.ps1` / `bootstrap.ps1` 支持 `DSH_CONSOLE_PREFIX`（与 `install.sh` 同名同义）。之前 `install.sh` 认这个变量、`install.ps1` 只认 `%LOCALAPPDATA%`，等于同一套参数在两个平台上不是一回事；`bootstrap.ps1` 里生成快捷方式用的路径也是独立硬编码，改目录后会"脚本装到 A、快捷方式指向 B"。
+- `bootstrap.ps1` 的配置路径改为跟随 `DSH_CONSOLE_HOME`，与 sh 版一致。原来固定读 `%USERPROFILE%\.dsh-console\config.json`，设了该变量就拿不到控制台地址。
+- exe 增加 `-dir <路径>` 与 `-no-start`，把目录作为 `DSH_CONSOLE_PREFIX` 传给子进程、把 `-NoStart` / `--no-start` 传给脚本；`-yes` 保留。这样两个平台共用一套参数含义，exe 不用为两端各写一份。
+
+### 24.2 过程中抓到的 bug
+
+加 `-dir` 之后先跑了一次假 payload 测试，输出里 `DSH_CONSOLE_PREFIX` 指向的却是临时解包目录。原因：`main()` 里 `dir, err := os.MkdirTemp(...)` 用了 `:=`，在函数作用域内**遮蔽**了 flag 变量 `dir`，于是传进 `runBootstrap` 的永远是临时目录——用户指定 `-dir D:\apps\console` 会静默装到 `%TEMP%\dsh-console-setup-xxxx`，装完临时目录一删就全没了。
+
+这种 bug 只有跑一遍才看得见，编译和 vet 都不会报。修法是把两个变量分名（`workDir` / `targetDir`）。修完重测：`-dir /tmp/my-console -no-start` → 子进程收到 `DSH_CONSOLE_PREFIX=/tmp/my-console` 与 `--no-start`；不带参数 → 变量为空、参数为空，走脚本默认值。
+
+### 24.3 验证与发布
+
+- 测试 87 → 88：`install.sh` / `install.ps1` / `bootstrap.ps1` 都必须读 `DSH_CONSOLE_PREFIX`，防止以后只改一边。
+- exe 构建后 `-dry-run` 解出的 `dsh-console.js` 为 `VERSION = "1.7.4"`，与 1.7.4 源码树 `diff -r` 一致。
+- 补丁更新到 1.6.3 → 1.7.4（15 文件 / 4297 行），回放重建一致。
+- 发布 v1.7.4：tar 1218439 B / zip 1225364 B / exe 3348480 B，`SHA256SUMS` 26 行并重新签名。
+
+### 24.4 仍然没验证的
+
+Windows 真机。`DSH_CONSOLE_PREFIX` 本身是普通环境变量，没有平台特殊行为；但"PowerShell 读环境变量 → 装到该目录 → 快捷方式指向新目录"这条链只有代码层依据。等有 Windows 时，先跑 `-dry-run` 看解包是否正常，再用 `-dir` 装到非默认目录验证一次。

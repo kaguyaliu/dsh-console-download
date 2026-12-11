@@ -31,7 +31,11 @@ func main() {
 	var assumeYes bool
 	var keep bool
 	var dry bool
+	var targetDir string
+	var noStart bool
 	flag.BoolVar(&assumeYes, "yes", false, "不再询问，直接开始安装")
+	flag.StringVar(&targetDir, "dir", "", "安装目录（默认 %LOCALAPPDATA%\\dsh-console）")
+	flag.BoolVar(&noStart, "no-start", false, "装完不启动控制台")
 	flag.BoolVar(&keep, "keep", false, "安装结束后保留解压出的临时文件（排查用）")
 	flag.BoolVar(&dry, "dry-run", false, "只解压，不执行安装（排查用）")
 	flag.Parse()
@@ -43,7 +47,11 @@ func main() {
 	fmt.Println("  DeepSeek Harness 的浏览器控制台")
 	fmt.Println("  ------------------------------------------------------")
 	fmt.Println()
-	fmt.Println("  安装位置：", installHint())
+	where := targetDir
+	if where == "" {
+		where = installHint()
+	}
+	fmt.Println("  安装位置：", where)
 	fmt.Println("  需要联网：首次安装会下载 Node.js 与 DeepSeek Harness（几百兆）。")
 	fmt.Println()
 
@@ -58,30 +66,30 @@ func main() {
 		}
 	}
 
-	dir, err := os.MkdirTemp("", "dsh-console-setup-*")
+	workDir, err := os.MkdirTemp("", "dsh-console-setup-*")
 	if err != nil {
 		fail("无法创建临时目录：" + err.Error())
 		return
 	}
 	if !keep && !dry {
-		defer os.RemoveAll(dir)
+		defer os.RemoveAll(workDir)
 	}
 
 	fmt.Println()
 	fmt.Println("  [1/2] 解压安装文件...")
-	if err := extract(dir); err != nil {
+	if err := extract(workDir); err != nil {
 		fail("解压失败：" + err.Error())
 		return
 	}
 
 	if dry {
-		fmt.Println("  已解压到：", dir)
+		fmt.Println("  已解压到：", workDir)
 		fmt.Println("  按 -dry-run 的要求停在这里，没有执行任何安装动作。")
 		pause()
 		return
 	}
 
-	script := bootstrapScript(dir)
+	script := bootstrapScript(workDir)
 	if _, err := os.Stat(script); err != nil {
 		fail("安装包里没有找到引导脚本：" + script)
 		return
@@ -90,12 +98,12 @@ func main() {
 	fmt.Println("  [2/2] 开始安装（下面这段输出很长，装完会自动停住）...")
 	fmt.Println()
 
-	err = runBootstrap(script)
+	err = runBootstrap(script, targetDir, noStart)
 	fmt.Println()
 	if err != nil {
 		fail("安装没有完成：" + err.Error())
 		fmt.Println("  常见原因：网络不通、代理拦住了 nodejs.org、杀毒软件拦下了下载的 node.exe。")
-		fmt.Println("  排查可以看日志：%USERPROFILE%\\.dsh-console\\serve.log")
+		fmt.Println("  排查可以看日志：", logHint())
 		pause()
 		os.Exit(1)
 	}
@@ -104,12 +112,20 @@ func main() {
 	fmt.Println("  装好了。控制台页面应该已经在浏览器里打开；")
 	fmt.Println("  以后从桌面快捷方式「DSH Console」启动。")
 	if keep {
-		fmt.Println("  临时文件保留在：", dir)
+		fmt.Println("  临时文件保留在：", workDir)
 	}
 	pause()
 }
 
 // installHint 只是给人看的说明，真实路径由安装脚本决定。
+// logHint 单独成函数：含 %USERPROFILE% 的字符串直接喂给 Println 会被 vet 当作格式串。
+func logHint() string {
+	if runtime.GOOS == "windows" {
+		return `%USERPROFILE%\.dsh-console\serve.log`
+	}
+	return "~/.dsh-console/serve.log"
+}
+
 func installHint() string {
 	if runtime.GOOS == "windows" {
 		return `%LOCALAPPDATA%\dsh-console`
@@ -124,16 +140,34 @@ func bootstrapScript(dir string) string {
 	return filepath.Join(dir, "bootstrap.sh")
 }
 
-func runBootstrap(script string) error {
+// runBootstrap 把安装目录与"不启动"交给包里那套脚本。
+// 目录走环境变量 DSH_CONSOLE_PREFIX：install.sh / install.ps1 认的就是这个名，
+// 这样 exe 不需要为两个平台各写一套参数。
+func runBootstrap(script, dir string, noStart bool) error {
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
-		cmd = exec.Command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script)
+		args := []string{"-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script}
+		if noStart {
+			args = append(args, "-NoStart")
+		}
+		cmd = exec.Command("powershell", args...)
 	} else {
-		cmd = exec.Command("sh", script)
+		args := []string{script}
+		if noStart {
+			args = append(args, "--no-start")
+		}
+		cmd = exec.Command("sh", args...)
 	}
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
+	if dir != "" {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return err
+		}
+		cmd.Env = append(os.Environ(), "DSH_CONSOLE_PREFIX="+abs)
+	}
 	return cmd.Run()
 }
 
