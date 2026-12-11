@@ -698,3 +698,62 @@ if [ "$pid" = "$$" ] || [ "$pid" = "$PPID" ]; then continue; fi
 - 从 1.6.9 往后升级不会再丢，实测 `restartArgs()` 对 `serve --port 3171`、`--port=3087`、`serve --host 0.0.0.0` 均正确保留。
 
 这条没法在旧客户端里修（代码已经在用户机器上），只能写进更新说明。已加到 CHANGELOG 1.6.9 的"升级提示"。
+
+## 十九、卸载向导复查（2026-12-11，产出 1.7.0）
+
+用户的要求很直接："检查一下卸载向导，要求可以正确卸载 DSH 和控制台"。按这条从头走了一遍，结论是**卸载功能此前基本不存在**。
+
+### 19.1 卸载脚本根本没被安装
+
+`install.sh` 只拷 `dsh-console.js / ui.html / package.json / README.md / LICENSE` 和 `presets`、`assets` 两个目录；`install.ps1` 同理。`uninstall.sh`、`uninstall.ps1` 只躺在压缩包根目录里。也就是说，用户从 Release 下载、装完、删掉压缩包之后，机器上没有任何卸载入口——只有 README 里一句都没写的"卸载"。
+
+实测：按正常流程装完，`ls ~/.local/share/dsh-console` 里没有 `uninstall.sh`。修复：两个安装脚本都把卸载脚本一起拷进去。
+
+### 19.2 只删控制台，不删 DSH
+
+`uninstall.sh` 从头到尾没有碰过 `@deepseek-ai/dsh`：`npm install -g` 装的全局包、`dsh` 命令、`~/.dsh` 里的会话数据全部留着。用户卸载完再装一遍，还得重下几百兆，而且 `dsh` 命令仍然可用，看起来像没卸干净。
+
+修复后默认卸载控制台 + DSH，`--keep-dsh` 保留 DSH。
+
+### 19.3 npm 说"removed 1 package"，其实一个文件没动
+
+这是排查中最花时间的一处。`npm uninstall -g @deepseek-ai/dsh` 返回 0、输出 `removed 1 package`，但全局 `node_modules/@deepseek-ai/dsh` 还在。原因有两个：
+
+- npm 的全局 prefix 与"实际在用的那份安装"可能不是同一个（`~/.npmrc` 里写着 `prefix=${HOME}/.npm-global`，而进程里 `npm_config_prefix` 指向别处时，二者会打架）；
+- 用 `file:` / `link` 方式装的包是软链，`fs.existsSync` 会跟着目标走，目标不可达时判定为"不存在"，软链就永远留在那里；`fs.rmSync(recursive)` 删软链在部分 Node 版本上还会抛 `ERR_FS_EISDIR`。
+
+现在的做法不再信任 npm 的回报：从"实际能跑起来的那个 dsh"反推真实包目录（先解 `PATH` 上 `dsh` 的软链，再逐级向上找 `@deepseek-ai/dsh`），同时铺 `npm root -g`、`~/.npm-global`、PATH 各级目录几条线索，逐个用 `lstat` 判断后 `unlink` 软链或递归删目录，最后清空 `@deepseek-ai`、删 `bin/dsh`，再用 `detectDsh()` 复核一遍。是否成功以复核结果为准，不以 npm 的退出码为准。
+
+### 19.4 Windows 卸载脚本缺一半功能
+
+旧版只做三件事：调 `uninstall-service`、从用户 PATH 移除条目、删目录。发现的问题：不杀正在运行的控制台进程（目录删了进程还活着）、不处理 DSH、不删启动文件夹里的 `dsh-console.cmd`、不处理 `%APPDATA%\npm` 下的 `dsh.cmd`。
+
+重写后：按命令行精确匹配 `node.exe`（只杀跑本目录 `dsh-console.js` 的那个，不按进程名乱杀）、停 `dsh` 进程、`npm uninstall -g` + 目录兜底、清启动项、清 PATH、删目录、可选 `-Purge`。
+
+### 19.5 向导化
+
+- `dsh-console uninstall [--yes] [--keep-dsh] [--purge]`：命令行、`uninstall.sh`、`uninstall.ps1` 共用同一套判断（脚本在没有 Node 时自己兜底删文件），避免三份逻辑各自漂移。
+- 交互：先列出"要删什么、保留什么"，再问一次 `[y/N]`，默认 N。`--yes` 跳过询问。
+- 默认保留 `~/.dsh-console`（配置/日志）与 `~/.dsh`（会话数据）；`--purge` 才一起删，并带上 bootstrap 下的便携 Node 与 pnpm。
+- 卸载前先停服务、再按命令行精确比对停进程（不用 `pkill -f`，避免杀掉调用方）。
+
+### 19.6 测试与实际验证
+
+用例 80 → 84：安装脚本确实把卸载脚本拷进程序目录、卸载计划包含 DSH 包与 DSH 进程、`--keep-dsh` 不碰 DSH、`--purge` 才删数据、purge 目标不含家目录/根目录。卸载脚本那组用例改成在没有 Node 的 PATH 下跑，否则会被委派给 JS、测不到 shell 兜底。
+
+真机（Linux）验证四种情形，每种都用绝对路径逐个核对残留：
+
+| 场景 | 结果 |
+| --- | --- |
+| `uninstall.sh` 交互答 `n` | 一个字节没动，目录还在 |
+| 交互答 `y` | 控制台目录、命令行入口、systemd 单元、桌面项、npm 全局包、`bin/dsh`、控制台与 dsh 进程全部清掉；`~/.dsh-console`、`~/.dsh` 保留 |
+| `--keep-dsh` | 控制台清掉，`dsh` 命令与包原样保留 |
+| `--purge` | 上面全部 + `~/.dsh-console`、`~/.dsh`、`~/.local/share/dsh-node` 删除 |
+| PATH 里没有 Node（走脚本兜底） | 同样删干净，且不误删 `$HOME/.local/bin` 之外的任何东西 |
+
+另外用发行包解包后的 `install.sh` 装一遍、再从装好的目录跑 `uninstall.sh`，确认"下载 → 安装 → 卸载"整条链在发行包上成立。
+
+### 19.7 仍待处理
+
+- macOS 上只用 `ps` 兜底路径做了代码层适配，没有真机验证（本机是 Linux 容器）。
+- Windows 脚本按 PowerShell 5.1 语法写，但本轮没有 Windows 环境可跑；已避免使用 `-Depth`、`Join-Path` 三参等 7.x 才有的写法。

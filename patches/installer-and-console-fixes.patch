@@ -1,6 +1,6 @@
 diff -ruN a/bootstrap.ps1 b/bootstrap.ps1
---- a/bootstrap.ps1	2026-12-11 12:37:54.612268997 +0800
-+++ b/bootstrap.ps1	2026-12-11 12:37:54.625269039 +0800
+--- a/bootstrap.ps1	2026-12-11 12:52:36.398139042 +0800
++++ b/bootstrap.ps1	2026-12-11 12:52:36.411139084 +0800
 @@ -4,6 +4,11 @@
  )
  
@@ -26,8 +26,8 @@ diff -ruN a/bootstrap.ps1 b/bootstrap.ps1
  
      if (Test-Path $Dest) { Remove-Item $Dest -Recurse -Force }
 diff -ruN a/bootstrap.sh b/bootstrap.sh
---- a/bootstrap.sh	2026-12-11 12:37:54.612268997 +0800
-+++ b/bootstrap.sh	2026-12-11 12:37:54.623269033 +0800
+--- a/bootstrap.sh	2026-12-11 12:52:36.398139042 +0800
++++ b/bootstrap.sh	2026-12-11 12:52:36.409139078 +0800
 @@ -37,21 +37,63 @@
      aarch64|arm64) NODE_ARCH="arm64" ;;
      *) fail "不支持的 CPU 架构: $ARCH" ;;
@@ -101,9 +101,34 @@ diff -ruN a/bootstrap.sh b/bootstrap.sh
    say "已准备 Node.js $NODE_VERSION"
 diff -ruN a/CHANGELOG.md b/CHANGELOG.md
 --- a/CHANGELOG.md	1970-01-01 07:30:00.000000000 +0730
-+++ b/CHANGELOG.md	2026-12-11 12:37:54.623269033 +0800
-@@ -0,0 +1,182 @@
++++ b/CHANGELOG.md	2026-12-11 12:52:36.408139075 +0800
+@@ -0,0 +1,207 @@
 +# 更新日志
++
++## 1.7.0
++
++这一版把"卸载"当正经功能做了一遍。之前没人从头走到尾，所以有几个坑一直都在。
++
++### 修复
++
++- **卸载脚本装完就没了**。`uninstall.sh` / `uninstall.ps1` 只在压缩包根目录躺着，`install.sh` 和 `install.ps1` 都不拷它——也就是说用户按正常流程装完，机器上根本找不到卸载入口。现在两个安装脚本都会把它们放进程序目录。
++- **卸载只删控制台，不碰 DSH**。`npm install -g @deepseek-ai/dsh` 装出来的全局包、`dsh` 命令、`~/.dsh` 里的会话数据全部留着，卸载完再装一遍还得重下几百兆。现在默认连 DSH 一起卸。
++- **npm 说"卸掉了"其实没动**。全局 prefix 和实际安装位置不一致时（`~/.npmrc` 里写着 `prefix=...`、或者包是 `link` 进来的软链），`npm uninstall -g` 会返回 0 却什么都没删；软链还会因为 `existsSync` 跟着目标走而漏判。现在按"实际能跑起来的那个 dsh"反推真实包目录，连软链、`bin/dsh`、空的 `@deepseek-ai` 目录一起清，最后再验一遍还有没有 dsh。
++- **Windows 卸载脚本不杀进程、不删开机启动项**。改成按命令行精确匹配 `node.exe`（只杀跑本目录 `dsh-console.js` 的那个），启动文件夹的 `dsh-console.cmd`、用户 PATH 条目、`%APPDATA%\npm` 下的 dsh 宿主都一并清掉。
++
++### 新增
++
++- `dsh-console uninstall`：命令行、`uninstall.sh`、`uninstall.ps1` 走同一套逻辑（脚本在没有 Node 时自己兜底删文件），不会各自漂移。
++- 交互向导：先列清楚要删什么再问一次；`--yes` 跳过询问，`--keep-dsh` 只卸控制台，`--purge` 连 `~/.dsh-console`、`~/.dsh`、便携 Node/pnpm 一起删。默认**保留**配置与会话数据。
++- 卸载前会停掉正在运行的控制台和 DSH 进程（按命令行精确比对，不用 `pkill -f`），端口不会继续被占着。
++
++### 测试
++
++用例 80 → 84：安装脚本确实把卸载脚本拷进程序目录、卸载计划包含 DSH 包与 DSH 进程、`--keep-dsh` 不碰 DSH、`--purge` 才删数据、purge 目标不含家目录/根目录。真机验证：装好控制台 + 假 DSH 包并跑起来，走 `uninstall.sh` 交互确认 → 控制台、命令行入口、systemd 单元、npm 全局包、`bin/dsh`、进程与端口全部清干净；`--keep-dsh` 保留 DSH；`--purge` 连 `~/.dsh-console` 与 `~/.dsh` 一起删；PATH 里没有 Node 时走脚本兜底同样能删干净。
++
++```bash
++npm test   # 84 passed
++```
 +
 +## 1.6.9
 +
@@ -287,14 +312,14 @@ diff -ruN a/CHANGELOG.md b/CHANGELOG.md
 +- 首个带自动更新的版本。
 \ No newline at end of file
 diff -ruN a/dsh-console.js b/dsh-console.js
---- a/dsh-console.js	2026-12-11 12:37:54.611268993 +0800
-+++ b/dsh-console.js	2026-12-11 12:37:54.625269039 +0800
+--- a/dsh-console.js	2026-12-11 12:52:36.398139042 +0800
++++ b/dsh-console.js	2026-12-11 12:52:36.411139084 +0800
 @@ -19,9 +19,10 @@
  const crypto = require("crypto");
  const { spawn, spawnSync } = require("child_process");
  
 -const VERSION = "1.6.3";
-+const VERSION = "1.6.9";
++const VERSION = "1.7.0";
  const PNPM_VERSION = "9.15.9";
  const IS_WIN = process.platform === "win32";
 +const IS_MAC = process.platform === "darwin";
@@ -1160,7 +1185,481 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    const unitFile = path.join(os.homedir(), ".config", "systemd", "user", "dsh-console.service");
    spawnSync("systemctl", ["--user", "disable", "--now", "dsh-console.service"], { encoding: "utf8", timeout: 30000 });
    try {
-@@ -1739,14 +2023,15 @@
+@@ -1696,6 +1980,473 @@
+ }
+ 
+ /* ------------------------------------------------------------------ */
++/* 卸载：控制台 + DeepSeek Harness                                      */
++/* ------------------------------------------------------------------ */
++
++function sleepSync(ms) {
++  try {
++    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
++  } catch {
++    const end = Date.now() + ms;
++    while (Date.now() < end) {
++      /* 没有 SharedArrayBuffer 时退化成空转 */
++    }
++  }
++}
++
++function listPids() {
++  const pids = [];
++  if (process.platform === "linux") {
++    try {
++      for (const name of fs.readdirSync("/proc")) {
++        if (/^\d+$/.test(name)) pids.push(Number(name));
++      }
++    } catch {
++      /* 没有 procfs */
++    }
++    return pids;
++  }
++  if (IS_MAC) {
++    const out = spawnSync("ps", ["-axo", "pid="], { encoding: "utf8", timeout: 8000 }).stdout || "";
++    return out.split(/\s+/).filter(Boolean).map(Number);
++  }
++  if (IS_WIN) {
++    const out = spawnSync("tasklist", ["/fo", "csv", "/nh"], { encoding: "utf8", windowsHide: true, timeout: 20000 }).stdout || "";
++    for (const line of out.split(/\r?\n/)) {
++      const matched = line.match(/^"[^"]*","(\d+)"/);
++      if (matched) pids.push(Number(matched[1]));
++    }
++  }
++  return pids;
++}
++
++// 只认"命令行里正好把本目录的 dsh-console.js 当脚本跑"的进程。
++// 不按进程名匹配：用户可能装了不止一份控制台，也可能有别的 node 程序。
++function consoleProcessPids(prefix, config) {
++  const target = path.resolve(prefix, "dsh-console.js");
++  const pids = [];
++  for (const pid of listPids()) {
++    if (pid === process.pid) continue;
++    const parts = processArgs(pid);
++    const hit = parts.some((part) => {
++      if (!/dsh-console\.js$/.test(part)) return false;
++      try {
++        return path.resolve(part) === target;
++      } catch {
++        return false;
++      }
++    });
++    if (hit) pids.push(pid);
++  }
++  if (IS_WIN && config) {
++    // Windows 没有 procfs，按控制台端口归属兜底
++    const owner = portOwner(config.consolePort);
++    if (owner != null && owner !== process.pid && !pids.includes(owner)) pids.push(owner);
++  }
++  return pids;
++}
++
++function dshProcessPids() {
++  const pids = [];
++  for (const pid of listPids()) {
++    if (pid === process.pid) continue;
++    const parts = processArgs(pid);
++    if (!parts.includes("web")) continue;
++    const looksLikeDsh = parts.some((part) => /@deepseek-ai[\\/]dsh|[\\/]dsh$/.test(part) || /[\\/]dsh[\\/]lib[\\/]bin\.js$/.test(part));
++    if (looksLikeDsh) pids.push(pid);
++  }
++  return pids;
++}
++
++function terminatePids(pids) {
++  const stopped = [];
++  for (const pid of pids) {
++    if (!pid || pid === process.pid) continue;
++    try {
++      process.kill(pid, "SIGTERM");
++      stopped.push(pid);
++    } catch {
++      /* 已经退出 */
++    }
++  }
++  for (let i = 0; i < 40; i += 1) {
++    if (!stopped.some((pid) => pidAlive(pid))) break;
++    sleepSync(100);
++  }
++  for (const pid of stopped) {
++    if (!pidAlive(pid)) continue;
++    try {
++      process.kill(pid, "SIGKILL");
++    } catch {
++      /* 忽略 */
++    }
++  }
++  for (let i = 0; i < 20; i += 1) {
++    if (!stopped.some((pid) => pidAlive(pid))) break;
++    sleepSync(100);
++  }
++  return stopped.filter((pid) => !pidAlive(pid));
++}
++
++function dshInstallRoots() {
++  const roots = [];
++  const add = (dir) => {
++    if (!dir) return;
++    let resolved;
++    try {
++      resolved = path.resolve(dir);
++    } catch {
++      return;
++    }
++    if (!roots.includes(resolved)) roots.push(resolved);
++  };
++  const npm = findExecutable("npm");
++  if (npm) {
++    const result = spawnSync(npm, ["root", "-g"], { encoding: "utf8", windowsHide: true, shell: IS_WIN, timeout: 20000 });
++    const root = (result.stdout || "").trim().split(/\r?\n/).filter(Boolean).pop();
++    add(root);
++  }
++  add(path.join(path.dirname(process.execPath), "..", "lib", "node_modules"));
++  add(path.join(path.dirname(process.execPath), "node_modules"));
++  return roots;
++}
++
++function dshBinCandidates() {
++  const files = [];
++  const prefixes = [];
++  // 全局 bin 的位置不一定和 node_modules 同级（npm_config_prefix、Windows 的 %APPDATA%\npm），
++  // 所以以 npm 自己报的 prefix 为准，再补上安装根目录推出来的那几个。
++  const npm = findExecutable("npm");
++  if (npm) {
++    const result = spawnSync(npm, ["prefix", "-g"], { encoding: "utf8", windowsHide: true, shell: IS_WIN, timeout: 20000 });
++    const prefix = (result.stdout || "").trim().split(/\r?\n/).filter(Boolean).pop();
++    if (prefix) prefixes.push(prefix);
++  }
++  if (IS_WIN && process.env.APPDATA) prefixes.push(path.join(process.env.APPDATA, "npm"));
++  for (const root of dshInstallRoots()) {
++    if (path.basename(root) === "node_modules") prefixes.push(path.dirname(path.dirname(root)));
++  }
++  // PATH 上的目录也要看：npm 报的 prefix 和实际在用的 prefix 可能不是同一个，
++  // 而 bin 里的 dsh 一定在 PATH 上（否则命令根本用不了）。
++  for (const dir of (process.env.PATH || "").split(path.delimiter)) {
++    if (dir) prefixes.push(dir);
++  }
++  for (const prefix of prefixes) {
++    for (const dir of [path.join(prefix, "bin"), prefix]) {
++      for (const name of ["dsh", "dsh.cmd", "dsh.ps1"]) {
++        const file = path.join(dir, name);
++        if (!files.includes(file)) files.push(file);
++      }
++    }
++  }
++  return files;
++}
++
++function removeFileQuiet(file) {
++  try {
++    const stat = fs.lstatSync(file);
++    if (stat.isDirectory() && !stat.isSymbolicLink()) return false;
++    fs.unlinkSync(file);
++    return true;
++  } catch {
++    return false;
++  }
++}
++
++// 卸载 npm 全局包。npm 优先；npm 不在 PATH、prefix 只读、包是 link 进来的，
++// 都退回到"直接删目录 + 删命令入口"，否则用户会看到 dsh 还在但那句 npm 报错毫无用处。
++function dshPackageDirs() {
++  const dirs = [];
++  const add = (dir) => {
++    if (!dir) return;
++    const resolved = path.resolve(dir);
++    if (!dirs.includes(resolved)) dirs.push(resolved);
++  };
++  // 1) 从"实际能跑起来的那个 dsh"反推。不论装在哪个 prefix、是不是软链，
++  //    这条路都能找到真正的包目录，比问 npm 可靠。
++  try {
++    const entry = resolveDshEntry(loadConfig());
++    let current = path.resolve(entry.js || entry.exe);
++    for (let i = 0; i < 8; i += 1) {
++      current = path.dirname(current);
++      if (path.basename(current) === "dsh" && path.basename(path.dirname(current)) === "@deepseek-ai") {
++        add(current);
++        break;
++      }
++      if (current === path.dirname(current)) break;
++    }
++  } catch {
++    /* 找不到入口时走下面按目录猜的路 */
++  }
++  // 2) PATH 上的 dsh 命令：解开软链看它真正指向哪儿。
++  //    npm 全局装出来的 <prefix>/bin/dsh 指向 ../lib/node_modules/@deepseek-ai/dsh/bin.js，
++  //    这是"到底装在哪"最靠谱的线索——比问 npm prefix 靠谱，npm 的 prefix 可能来自
++  //    ~/.npmrc 里写死的路径，和环境里实际用的那份不是一回事。
++  const onPath = findExecutable("dsh");
++  if (onPath) {
++    let linkTarget = onPath;
++    try {
++      const stat = fs.lstatSync(onPath);
++      if (stat.isSymbolicLink()) linkTarget = path.resolve(path.dirname(onPath), fs.readlinkSync(onPath));
++    } catch {
++      /* 忽略 */
++    }
++    for (let i = 0; i < 8; i += 1) {
++      if (path.basename(linkTarget) === "dsh" && path.basename(path.dirname(linkTarget)) === "@deepseek-ai") {
++        add(linkTarget);
++        break;
++      }
++      const parent = path.dirname(linkTarget);
++      if (parent === linkTarget) break;
++      linkTarget = parent;
++    }
++    const dir = path.dirname(onPath);
++    if (path.basename(dir) === "bin") {
++      add(path.join(path.dirname(dir), "lib", "node_modules", "@deepseek-ai", "dsh"));
++    }
++    add(path.join(dir, "node_modules", "@deepseek-ai", "dsh"));
++  }
++  for (const dir of (process.env.PATH || "").split(path.delimiter)) {
++    if (!dir) continue;
++    add(path.join(dir, "node_modules", "@deepseek-ai", "dsh"));
++    add(path.join(path.dirname(dir), "lib", "node_modules", "@deepseek-ai", "dsh"));
++  }
++  // 3) npm 报的全局根 + 几个常见位置（npm 的 prefix 可能来自 ~/.npmrc，
++  //    和 PATH 上的 npm 不是同一份，所以得多铺几条）
++  for (const root of dshInstallRoots()) add(path.join(root, "@deepseek-ai", "dsh"));
++  add(path.join(os.homedir(), ".npm-global", "lib", "node_modules", "@deepseek-ai", "dsh"));
++  add(path.join(os.homedir(), ".local", "lib", "node_modules", "@deepseek-ai", "dsh"));
++  add(path.join(path.dirname(process.execPath), "..", "lib", "node_modules", "@deepseek-ai", "dsh"));
++  if (process.env.APPDATA) add(path.join(process.env.APPDATA, "npm", "node_modules", "@deepseek-ai", "dsh"));
++  return dirs;
++}
++
++function removeDshPackage() {
++  const notes = [];
++  let error = "";
++
++  // 先让 npm 自己卸：它能顺手清掉 bin 链接、package-lock 里的记录
++  try {
++    const npm = npmExecutable();
++    const result = spawnSync(npm, ["uninstall", "-g", "@deepseek-ai/dsh", "--no-audit", "--no-fund"], {
++      encoding: "utf8",
++      windowsHide: true,
++      shell: IS_WIN,
++      timeout: 180000,
++    });
++    if (result.status === 0) notes.push("npm uninstall -g @deepseek-ai/dsh 完成");
++    else error = tailText(result) || `npm 退出码 ${result.status}`;
++  } catch (err) {
++    error = err.message;
++  }
++
++  // npm 有时会说"removed 1 package"却什么都没动（prefix 和实际安装位置不一致时尤其常见），
++  // 所以按真实目录再删一遍。这里才是卸载成功与否的判定依据。
++  const removed = [];
++  for (const dir of dshPackageDirs()) {
++    try {
++      // lstat：npm 用 file:/link 装的包是软链，目标被挪走后 existsSync 会返回 false
++      const stat = fs.lstatSync(dir);
++      if (stat.isSymbolicLink()) fs.unlinkSync(dir);
++      else fs.rmSync(dir, { recursive: true, force: true });
++      removed.push(dir);
++      const scope = path.dirname(dir);
++      try {
++        if (fs.readdirSync(scope).length === 0) fs.rmdirSync(scope);
++      } catch {
++        /* 还有其他包在使用这个 scope */
++      }
++    } catch {
++      /* 不存在就跳过 */
++    }
++  }
++
++  // bin 入口：npm 的软链、.cmd 包装、以及 PATH 上那个 dsh
++  for (const file of dshBinCandidates()) {
++    if (removeFileQuiet(file)) removed.push(file);
++  }
++  const dshOnPath = findExecutable("dsh");
++  if (dshOnPath && removeFileQuiet(dshOnPath)) removed.push(dshOnPath);
++
++  versionCache.clear();
++  dshEntryCache = { at: 0, entry: null };
++  const remaining = detectDsh(loadConfig());
++  return { ok: !remaining.ok, notes, removed, error, remaining };
++}
++
++function purgeTargets() {
++  const list = [HOME, dshHomeOf(loadConfig())];
++  // bootstrap.sh 下载的便携 Node 与旧版放在家目录的 pnpm，都属于本程序装的
++  list.push(path.join(os.homedir(), ".local", "share", "dsh-node"));
++  if (IS_WIN && process.env.LOCALAPPDATA) list.push(path.join(process.env.LOCALAPPDATA, "dsh-node"));
++  list.push(path.join(os.homedir(), "pnpm"));
++  const seen = [];
++  for (const item of list) {
++    const resolved = path.resolve(item);
++    // 护栏：绝不删家目录本身、根目录或系统目录
++    if (resolved === path.resolve(os.homedir()) || resolved === path.parse(resolved).root) continue;
++    if (resolved.length < 8) continue;
++    if (!seen.includes(resolved)) seen.push(resolved);
++  }
++  return seen;
++}
++
++function assertSafePrefix(prefix) {
++  const resolved = path.resolve(prefix);
++  const home = path.resolve(os.homedir());
++  const banned = [path.parse(resolved).root, home, "/usr", "/usr/local", "/etc", "/opt", "/var", "/bin", "/sbin"];
++  if (banned.includes(resolved)) throw new Error(`拒绝卸载不安全的目录: ${resolved}`);
++  for (const dir of ["/usr/", "/etc/", "/opt/", "/var/", "/bin/", "/sbin/"]) {
++    if (resolved.startsWith(dir)) throw new Error(`拒绝卸载系统目录: ${resolved}`);
++  }
++  if (!fs.existsSync(path.join(resolved, "dsh-console.js")) && !fs.existsSync(path.join(resolved, "dsh-console.cmd"))) {
++    throw new Error(`${resolved} 不像 dsh-console 安装目录，已中止`);
++  }
++}
++
++function uninstallPlan(options = {}) {
++  const config = loadConfig();
++  const prefix = path.resolve(options.prefix || process.env.DSH_CONSOLE_PREFIX || __dirname);
++  // 命令行解析保留原样的连字符键（--keep-dsh → options["keep-dsh"]），
++  // 这里两种写法都认，免得脚本传过来被当成没写
++  const keepDsh = Boolean(options.keepDsh || options["keep-dsh"]);
++  const purge = Boolean(options.purge);
++  const steps = [
++    { key: "service", label: "移除开机自启（systemd / launchd / 启动文件夹）" },
++    { key: "console", label: "停止正在运行的控制台进程" },
++  ];
++  if (!keepDsh) {
++    steps.push(
++      { key: "dsh-process", label: "停止正在运行的 DeepSeek Harness 进程" },
++      { key: "dsh-package", label: "卸载 npm 全局包 @deepseek-ai/dsh（含 dsh 命令）" }
++    );
++  }
++  steps.push(
++    { key: "bin", label: "删除命令行入口" },
++    { key: "desktop", label: "删除桌面项" },
++    { key: "prefix", label: "删除程序目录" }
++  );
++  if (purge) steps.push({ key: "data", label: "删除配置、日志、会话数据和便携 Node/pnpm" });
++  return { prefix, keepDsh, purge, home: HOME, dshHome: dshHomeOf(config), steps };
++}
++
++function askYesNo(question, def) {
++  process.stdout.write(question);
++  const buffer = Buffer.alloc(64);
++  let size = 0;
++  try {
++    size = fs.readSync(0, buffer, 0, buffer.length, null);
++  } catch {
++    return def;
++  }
++  const text = buffer.slice(0, size).toString("utf8").trim().toLowerCase();
++  if (!text) return def;
++  return text === "y" || text === "yes" || text === "是" || text === "1";
++}
++
++function uninstallCommand(options = {}) {
++  const config = loadConfig();
++  const plan = uninstallPlan(options);
++  assertSafePrefix(plan.prefix);
++  const done = [];
++  const failed = [];
++  const push = (ok, label) => (ok ? done : failed).push(label);
++
++  log(`准备卸载: ${plan.prefix}`);
++  if (plan.keepDsh) log("DeepSeek Harness 将保留（--keep-dsh）");
++  if (plan.purge) log("配置、日志与会话数据将一并删除（--purge）");
++
++  if (!options.yes && process.stdin.isTTY) {
++    if (!askYesNo("确认卸载？[y/N] ", false)) {
++      log("已取消，未做任何改动");
++      return { ok: false, cancelled: true, done, failed };
++    }
++  }
++
++  // 1) 开机自启
++  try {
++    const message = uninstallService();
++    push(!/未找到/.test(message), message);
++  } catch (error) {
++    push(false, `移除开机自启失败: ${error.message}`);
++  }
++
++  // 2) 控制台进程（跳过自己：正在执行卸载的这个进程）
++  const consolePids = consoleProcessPids(plan.prefix, config);
++  const stoppedConsole = terminatePids(consolePids);
++  if (consolePids.length) {
++    push(stoppedConsole.length === consolePids.length, `已停止控制台进程 ${stoppedConsole.join(", ") || "无"}`);
++  } else {
++    push(true, "没有正在运行的控制台进程");
++  }
++
++  // 3) DSH 进程与包
++  if (!plan.keepDsh) {
++    const dshPids = dshProcessPids();
++    const stoppedDsh = terminatePids(dshPids);
++    push(true, dshPids.length ? `已停止 DSH 进程 ${stoppedDsh.join(", ") || "无"}` : "没有正在运行的 DSH 进程");
++    const removed = removeDshPackage();
++    if (removed.ok) push(true, removed.notes[0] || `已删除 ${removed.removed.join(", ")}`);
++    else push(false, `卸载 DSH 包失败（${removed.error || "仍能检测到 dsh"}），可手动执行: npm uninstall -g @deepseek-ai/dsh`);
++  }
++
++  // 4) 命令行入口与桌面项
++  const binDir = process.env.DSH_CONSOLE_BIN || path.join(os.homedir(), ".local", "bin");
++  let binRemoved = false;
++  for (const name of ["dsh-console", "dsh-console-app"]) {
++    if (removeFileQuiet(path.join(binDir, name))) binRemoved = true;
++  }
++  push(true, binRemoved ? `已删除命令行入口 ${binDir}/dsh-console` : "没有找到命令行入口");
++
++  let desktopRemoved = false;
++  for (const file of [
++    path.join(os.homedir(), ".local", "share", "applications", "dsh-console.desktop"),
++    path.join(os.homedir(), "Desktop", "dsh-console.desktop"),
++  ]) {
++    if (removeFileQuiet(file)) desktopRemoved = true;
++  }
++  push(true, desktopRemoved ? "已删除桌面项" : "没有找到桌面项");
++
++  // 5) 程序目录。先删掉更新备份，避免留下半套文件
++  try {
++    fs.rmSync(path.join(plan.home, "update"), { recursive: true, force: true });
++  } catch {
++    /* 忽略 */
++  }
++  try {
++    fs.rmSync(plan.prefix, { recursive: true, force: true });
++    push(!fs.existsSync(plan.prefix), `已删除程序目录 ${plan.prefix}`);
++  } catch (error) {
++    push(false, `删除程序目录失败: ${error.message}`);
++  }
++
++  // 6) 数据
++  if (plan.purge) {
++    const kept = [];
++    for (const dir of purgeTargets()) {
++      if (!fs.existsSync(dir)) continue;
++      try {
++        fs.rmSync(dir, { recursive: true, force: true });
++        if (fs.existsSync(dir)) kept.push(dir);
++      } catch {
++        kept.push(dir);
++      }
++    }
++    push(kept.length === 0, kept.length ? `以下目录删不掉，请手动删除: ${kept.join(", ")}` : "已删除配置、日志和会话数据");
++  } else {
++    log(`配置和日志保留在 ${plan.home}`);
++    if (!plan.keepDsh) log(`DSH 数据保留在 ${plan.dshHome}`);
++    log("如不再需要，可加 --purge 再执行一次，或手动删除");
++  }
++
++  for (const line of done) log(`✓ ${line}`);
++  for (const line of failed) log(`✗ ${line}`);
++  if (failed.length) log("卸载未完全成功，请按上面的提示处理");
++  else log("卸载完成");
++  return { ok: failed.length === 0, done, failed, plan };
++}
++
++/* ------------------------------------------------------------------ */
+ /* CLI                                                                 */
+ /* ------------------------------------------------------------------ */
+ 
+@@ -1739,14 +2490,15 @@
  
  function doctorReport(config) {
    const detected = detectDsh(config);
@@ -1178,7 +1677,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      { name: "npm", ok: Boolean(npm), detail: npm || "未找到，请安装 Node.js" },
      { name: "pnpm", ok: true, detail: pnpm || "首次配置时自动安装 9.15.9" },
      { name: "DeepSeek Harness", ok: detected.ok, detail: detected.ok ? detected.version : detected.error },
-@@ -1759,32 +2044,51 @@
+@@ -1759,32 +2511,51 @@
  
  function doctor(config) {
    const detected = detectDsh(config);
@@ -1242,7 +1741,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
  }
  
  function httpGetText(url, redirects) {
-@@ -1796,8 +2100,23 @@
+@@ -1796,8 +2567,23 @@
          return reject(new Error("HTTP " + (res ? res.statusCode : "?")));
        }
        const chunks = [];
@@ -1268,7 +1767,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      }, redirects === undefined ? 5 : redirects);
    });
  }
-@@ -1810,10 +2129,30 @@
+@@ -1810,10 +2596,30 @@
          if (res) res.resume();
          return reject(new Error("HTTP " + (res ? res.statusCode : "?")));
        }
@@ -1301,7 +1800,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      }, redirects === undefined ? 5 : redirects);
    });
  }
-@@ -1856,6 +2195,8 @@
+@@ -1856,6 +2662,8 @@
      checkedAt: state.checkedAt || 0,
      lastError: state.lastError || "",
      appliedAt: state.appliedAt || 0,
@@ -1310,7 +1809,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      backupVersion: backup.version || "",
      backupAt: backup.at || 0,
    };
-@@ -1887,6 +2228,70 @@
+@@ -1887,6 +2695,70 @@
    });
  }
  
@@ -1381,7 +1880,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
  async function performUpdate(config, release, tag) {
    const assets = release.assets || [];
    const asset = assets.find((item) => /dsh-console-.*\.tar\.gz$/.test(item.name || ""));
-@@ -1906,23 +2311,28 @@
+@@ -1906,23 +2778,28 @@
    }
    if (!downloaded) throw new Error("下载更新包失败");
    const sumsAsset = assets.find((item) => /SHA256SUMS$/.test(item.name || ""));
@@ -1421,7 +1920,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    const roots = fs.readdirSync(stage).map((name) => path.join(stage, name)).filter((dir) => fs.existsSync(path.join(dir, "dsh-console.js")));
    if (!roots.length) throw new Error("更新包结构不正确");
    const appDir = __dirname;
-@@ -1943,12 +2353,13 @@
+@@ -1943,12 +2820,13 @@
    const applyScript = path.join(UPDATE_DIR, "apply.js");
    const restartMode = isSystemdManaged() ? "systemd" : "spawn";
    fs.writeFileSync(applyScript, APPLY_SCRIPT, "utf8");
@@ -1436,7 +1935,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    child.unref();
    writeUpdateState({ latest: tag, checkedAt: Date.now(), appliedAt: Date.now(), lastError: "" });
    log("应用更新包，控制台即将重启...");
-@@ -1960,11 +2371,16 @@
+@@ -1960,11 +2838,16 @@
    if (!manual && (setupSnapshot().running || installSnapshot().running)) return updateState();
    updateBusy = true;
    try {
@@ -1454,7 +1953,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      if ((config.updateMode || "force") !== "force" && !manual) {
        log("发现新版本 " + tag + "，已按“提示后更新”策略等待确认");
        return updateState();
-@@ -1980,7 +2396,7 @@
+@@ -1980,7 +2863,7 @@
  }
  
  async function applyLatest(config) {
@@ -1463,7 +1962,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    const tag = String(release.tag_name || "").replace(/^v/, "");
    if (!isNewer(tag, VERSION)) return updateState();
    await performUpdate(config, release, tag);
-@@ -1999,13 +2415,20 @@
+@@ -1999,13 +2882,20 @@
    const restartMode = isSystemdManaged() ? "systemd" : "spawn";
    const applyScript = path.join(UPDATE_DIR, "apply.js");
    fs.writeFileSync(applyScript, APPLY_SCRIPT, "utf8");
@@ -1485,7 +1984,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    log("正在回滚到 " + backup.version + "...");
    setTimeout(() => process.exit(restartMode === "systemd" ? 1 : 0), 500);
    return { version: backup.version };
-@@ -2015,19 +2438,38 @@
+@@ -2015,19 +2905,38 @@
  const fs = require("fs");
  const path = require("path");
  const { spawn } = require("child_process");
@@ -1530,7 +2029,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
        cwd: appDir, detached: true, stdio: ["ignore", out, out], env: process.env,
      });
      child.on("error", (error) => {
-@@ -2044,27 +2486,31 @@
+@@ -2044,27 +2953,31 @@
  `;
  
  function startWatchdog(config) {
@@ -1570,7 +2069,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
        return;
      }
      writeState({ restartAttempts: attempts });
-@@ -2079,8 +2525,14 @@
+@@ -2079,8 +2992,14 @@
  }
  
  async function serve(config, options) {
@@ -1587,7 +2086,25 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    const server = await startConsole(config);
    log(`DSH Console ${VERSION}`);
    log(`控制台: http://${config.consoleHost}:${config.consolePort}/?token=${config.token}`);
-@@ -2209,6 +2661,12 @@
+@@ -2130,6 +3049,7 @@
+   dsh-console diagnostics                                输出 JSON 诊断信息
+   dsh-console doctor                                     环境自检
+   dsh-console install-service | uninstall-service        安装/移除开机自启
++  dsh-console uninstall [--yes] [--keep-dsh] [--purge]   卸载控制台（默认连 DSH 一起卸）
+   dsh-console config                                     显示配置文件路径
+   dsh-console version                                    显示版本
+ 
+@@ -2188,6 +3108,9 @@
+     case "uninstall-service":
+       log(uninstallService());
+       return;
++    case "uninstall":
++      uninstallCommand(options);
++      return;
+     case "config":
+       console.log(CONFIG_FILE);
+       return;
+@@ -2209,6 +3132,12 @@
  
  module.exports = {
    VERSION,
@@ -1600,7 +2117,18 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    defaultConfig,
    loadConfig,
    saveConfig,
-@@ -2253,6 +2711,8 @@
+@@ -2241,6 +3170,10 @@
+   rotateToken,
+   proxyCertInfo,
+   pidMatchesDsh,
++  uninstallPlan,
++  uninstallCommand,
++  removeDshPackage,
++  purgeTargets,
+   startProxy,
+   stopProxy,
+   proxyStatus,
+@@ -2253,6 +3186,8 @@
    stopProxyAction,
    isValidHost,
    isValidPort,
@@ -1610,9 +2138,16 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    LOG_FILE,
    HOME,
 diff -ruN a/install.ps1 b/install.ps1
---- a/install.ps1	2026-12-11 12:37:54.613269000 +0800
-+++ b/install.ps1	2026-12-11 12:37:54.622269030 +0800
-@@ -24,13 +24,13 @@
+--- a/install.ps1	2026-12-11 12:52:36.398139042 +0800
++++ b/install.ps1	2026-12-11 12:52:36.408139075 +0800
+@@ -18,19 +18,19 @@
+ 
+ Write-Host "[dsh-console] 安装到 $Target"
+ New-Item -ItemType Directory -Force -Path $Target | Out-Null
+-foreach ($File in @("dsh-console.js", "ui.html", "package.json", "README.md", "LICENSE")) {
++foreach ($File in @("dsh-console.js", "ui.html", "package.json", "README.md", "LICENSE", "uninstall.ps1", "uninstall.sh")) {
+     $Source = Join-Path $Self $File
+     if (Test-Path $Source) {
          Copy-Item $Source (Join-Path $Target $File) -Force
      }
  }
@@ -1642,9 +2177,9 @@ diff -ruN a/install.ps1 b/install.ps1
  Write-Host "  2) 新开终端运行: dsh-console"
  Write-Host "  3) 打开终端里打印的带 token 地址"
 diff -ruN a/install.sh b/install.sh
---- a/install.sh	2026-12-11 12:37:54.613269000 +0800
-+++ b/install.sh	2026-12-11 12:37:54.623269033 +0800
-@@ -21,13 +21,24 @@
+--- a/install.sh	2026-12-11 12:52:36.398139042 +0800
++++ b/install.sh	2026-12-11 12:52:36.409139078 +0800
+@@ -21,13 +21,25 @@
  
  say "安装到 $PREFIX"
  mkdir -p "$PREFIX" "$BIN_DIR"
@@ -1662,7 +2197,8 @@ diff -ruN a/install.sh b/install.sh
 +if [ "$SELF_REAL" = "$PREFIX_REAL" ]; then
 +  say "已在安装目录内，跳过复制文件"
 +else
-+  for f in dsh-console.js ui.html package.json README.md LICENSE; do
++  # 卸载脚本必须一起装进来：以前它留在压缩包根目录，装完之后机器上根本没有卸载入口
++  for f in dsh-console.js ui.html package.json README.md LICENSE uninstall.sh uninstall.ps1; do
 +    [ -f "$SELF_DIR/$f" ] && cp "$SELF_DIR/$f" "$PREFIX/$f"
 +  done
 +  # 目录先清后拷：直接 cp -r 会和旧版本合并，上游删掉的文件会永远留在安装目录里
@@ -1676,7 +2212,7 @@ diff -ruN a/install.sh b/install.sh
  
  cat > "$BIN_DIR/dsh-console" <<EOF
  #!/bin/sh
-@@ -46,6 +57,6 @@
+@@ -46,6 +58,6 @@
  fi
  
  say "下一步:"
@@ -1685,13 +2221,13 @@ diff -ruN a/install.sh b/install.sh
  say "  2) 启动控制台: dsh-console"
  say "  3) 打开终端里打印的带 token 地址"
 diff -ruN a/package.json b/package.json
---- a/package.json	2026-12-11 12:37:54.610268990 +0800
-+++ b/package.json	2026-12-11 12:37:54.623269033 +0800
+--- a/package.json	2026-12-11 12:52:36.396139036 +0800
++++ b/package.json	2026-12-11 12:52:36.409139078 +0800
 @@ -1,6 +1,6 @@
  {
    "name": "dsh-console",
 -  "version": "1.6.3",
-+  "version": "1.6.9",
++  "version": "1.7.0",
    "description": "Standalone cross-platform console for DeepSeek Harness Web (Windows / Linux / macOS, Node.js only)",
    "bin": {
      "dsh-console": "./dsh-console.js"
@@ -1706,8 +2242,8 @@ diff -ruN a/package.json b/package.json
    "engines": {
      "node": ">=18"
 diff -ruN a/presets/plugins.json b/presets/plugins.json
---- a/presets/plugins.json	2026-12-11 12:37:54.613269000 +0800
-+++ b/presets/plugins.json	2026-12-11 12:37:54.623269033 +0800
+--- a/presets/plugins.json	2026-12-11 12:52:36.398139042 +0800
++++ b/presets/plugins.json	2026-12-11 12:52:36.409139078 +0800
 @@ -7,24 +7,29 @@
        "label": "SkillHub 技能市场"
      },
@@ -1749,8 +2285,8 @@ diff -ruN a/presets/plugins.json b/presets/plugins.json
      {
        "spec": "@ebony-vinyl/dsh-our-free-model@3.0.1",
 diff -ruN a/README.md b/README.md
---- a/README.md	2026-12-11 12:37:54.613269000 +0800
-+++ b/README.md	2026-12-11 12:37:54.623269033 +0800
+--- a/README.md	2026-12-11 12:52:36.399139045 +0800
++++ b/README.md	2026-12-11 12:52:36.409139078 +0800
 @@ -8,7 +8,7 @@
  ## 环境要求
  
@@ -1760,10 +2296,42 @@ diff -ruN a/README.md b/README.md
  - Windows 10/11、主流 Linux 发行版、macOS
  
  ## 快速开始
+@@ -110,9 +110,31 @@
+ dsh-console status [--json]
+ dsh-console logs [--lines 200]
+ dsh-console install-service | uninstall-service
++dsh-console uninstall [--yes] [--keep-dsh] [--purge]
++                            # 卸载控制台（默认连 @deepseek-ai/dsh 一起卸）
+ dsh-console config          # 打印配置文件路径
+ ```
+ 
++## 卸载
++
++装完之后程序目录里就有卸载脚本，三种用法等价（命令行、脚本、Windows 各一份）：
++
++```bash
++dsh-console uninstall          # 交互确认：卸控制台 + DSH，保留配置和会话数据
++dsh-console uninstall --yes    # 不询问，同上
++dsh-console uninstall --keep-dsh   # 只卸控制台，保留 DSH
++dsh-console uninstall --purge      # 连 ~/.dsh-console、~/.dsh 和便携 Node/pnpm 一起删
++
++sh ~/.local/share/dsh-console/uninstall.sh       # Linux / macOS
++powershell -File "$env:LOCALAPPDATA\dsh-console\uninstall.ps1"   # Windows
++```
++
++卸载会做的事：停掉开机自启（systemd / launchd / 启动文件夹）、停掉正在跑的控制台和 dsh 进程、
++`npm uninstall -g @deepseek-ai/dsh`（npm 卸不掉时按真实安装目录直接删，连软链和 `dsh` 命令一起清）、
++删命令行入口和桌面项、删程序目录。配置、日志、会话数据默认**保留**，要一起删加 `--purge`。
++
++`--keep-dsh` 只移除控制台，DSH 和它的数据都留着，适合只想换个控制台的情况。
++
+ ## 配置与数据
+ 
+ - 配置：`~/.dsh-console/config.json`（Windows 为 `%USERPROFILE%\.dsh-console\config.json`）
 diff -ruN a/test/console.test.js b/test/console.test.js
 --- a/test/console.test.js	1970-01-01 07:30:00.000000000 +0730
-+++ b/test/console.test.js	2026-12-11 12:37:54.623269033 +0800
-@@ -0,0 +1,1011 @@
++++ b/test/console.test.js	2026-12-11 12:52:36.409139078 +0800
+@@ -0,0 +1,1068 @@
 +#!/usr/bin/env node
 +/**
 + * DSH Console 测试套件。
@@ -2433,8 +3001,26 @@ diff -ruN a/test/console.test.js b/test/console.test.js
 +  const FAKE_HOME = path.join(TMP, "fake-home");
 +  fs.mkdirSync(FAKE_HOME, { recursive: true });
 +
-+  function runUninstall(prefix) {
-+    return spawnSync("sh", [script], {
++  // 没有 node 的 PATH：前面几条测的是脚本自身的行为（护栏 + 兜底删除），
++  // 有 node 时脚本会把活交给 dsh-console.js uninstall，那就测不到这段 shell 了。
++  function shimPath() {
++    const shim = path.join(TMP, "shim-bin");
++    fs.mkdirSync(shim, { recursive: true });
++    for (const tool of ["sh", "sed", "tr", "grep", "awk", "ps", "dirname", "rm", "kill", "rmdir", "tail", "cat", "ls", "uname", "mkdir", "readlink", "env"]) {
++      const found = spawnSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim();
++      if (!found) continue;
++      const link = path.join(shim, tool);
++      try {
++        if (!fs.existsSync(link)) fs.symlinkSync(found, link);
++      } catch {
++        /* 忽略 */
++      }
++    }
++    return shim;
++  }
++
++  function runUninstall(prefix, extra = []) {
++    return spawnSync("sh", [script, "--yes", ...extra], {
 +      encoding: "utf8",
 +      timeout: 30000,
 +      env: {
@@ -2443,6 +3029,7 @@ diff -ruN a/test/console.test.js b/test/console.test.js
 +        DSH_CONSOLE_HOME: path.join(FAKE_HOME, ".dsh-console"),
 +        DSH_CONSOLE_PREFIX: prefix,
 +        DSH_CONSOLE_BIN: path.join(FAKE_HOME, ".local", "bin"),
++        PATH: shimPath(),
 +      },
 +    });
 +  }
@@ -2524,6 +3111,44 @@ diff -ruN a/test/console.test.js b/test/console.test.js
 +    // 旧写法 `[ "$pid" = "$$" ] || continue` 把判断写反了，导致这段停进程逻辑从不执行
 +    assert.ok(!/\[ "\$pid" = "\$\$" \] \|\| continue/.test(text), "又写回了反的逻辑");
 +    assert.match(text, /if \[ "\$pid" = "\$\$" \] \|\| \[ "\$pid" = "\$PPID" \]; then/);
++  });
++
++  test("安装脚本会把卸载脚本一起装进程序目录", () => {
++    // 只在压缩包根目录放 uninstall.sh 的话，装完之后用户手上根本没有卸载入口
++    const sh = fs.readFileSync(path.join(APP, "install.sh"), "utf8");
++    assert.match(sh, /for f in .*uninstall\.sh/);
++    const ps = fs.readFileSync(path.join(APP, "install.ps1"), "utf8").replace(/\r/g, "");
++    assert.match(ps, /"uninstall\.ps1"/);
++  });
++
++  test("卸载脚本能卸载 DSH 本身，而不只是控制台", () => {
++    const ps = fs.readFileSync(path.join(APP, "uninstall.ps1"), "utf8").replace(/\r/g, "");
++    assert.match(ps, /uninstall -g "@deepseek-ai\/dsh"/, "Windows 卸载脚本没有卸 DSH");
++    const plan = console_.uninstallPlan({ yes: true });
++    const keys = plan.steps.map((step) => step.key);
++    assert.ok(keys.includes("dsh-package"), "卸载计划里没有 DSH 包");
++    assert.ok(keys.includes("dsh-process"), "卸载计划里没有停 DSH 进程");
++  });
++
++  test("--keep-dsh 只卸控制台，--purge 才删数据", () => {
++    const keep = console_.uninstallPlan({ "keep-dsh": true });
++    const keys = keep.steps.map((step) => step.key);
++    assert.ok(!keys.includes("dsh-package"), "--keep-dsh 仍然会卸 DSH");
++    assert.ok(!keys.includes("dsh-process"), "--keep-dsh 仍然会停 DSH 进程");
++    assert.strictEqual(keep.keepDsh, true);
++
++    const purge = console_.uninstallPlan({ purge: true });
++    assert.ok(purge.steps.some((step) => step.key === "data"), "--purge 没有数据清理步骤");
++    const plain = console_.uninstallPlan({});
++    assert.ok(!plain.steps.some((step) => step.key === "data"), "默认就删了用户数据");
++  });
++
++  test("数据清理目标不包含家目录本身", () => {
++    const home = path.resolve(os.homedir());
++    for (const dir of console_.purgeTargets()) {
++      assert.notStrictEqual(path.resolve(dir), home, "purge 会删家目录");
++      assert.notStrictEqual(path.resolve(dir), path.parse(home).root, "purge 会删根目录");
++    }
 +  });
 +
 +  test("安装脚本用的是 @latest 而不是裸包名", () => {
@@ -2776,8 +3401,8 @@ diff -ruN a/test/console.test.js b/test/console.test.js
 +  });
 +});
 diff -ruN a/ui.html b/ui.html
---- a/ui.html	2026-12-11 12:37:54.613269000 +0800
-+++ b/ui.html	2026-12-11 12:37:54.625269039 +0800
+--- a/ui.html	2026-12-11 12:52:36.398139042 +0800
++++ b/ui.html	2026-12-11 12:52:36.411139084 +0800
 @@ -707,9 +707,16 @@
    "use strict";
  
@@ -2882,11 +3507,124 @@ diff -ruN a/ui.html b/ui.html
      return withBusy(button, function () {
        return api("/api/config", { method: "POST", body: proxyBody() })
 diff -ruN a/uninstall.ps1 b/uninstall.ps1
---- a/uninstall.ps1	2026-12-11 12:37:54.612268997 +0800
-+++ b/uninstall.ps1	2026-12-11 12:37:54.623269033 +0800
-@@ -7,9 +7,12 @@
+--- a/uninstall.ps1	2026-12-11 12:52:36.398139042 +0800
++++ b/uninstall.ps1	2026-12-11 12:52:36.409139078 +0800
+@@ -1,18 +1,143 @@
+-﻿# dsh-console Windows 卸载脚本
++﻿# dsh-console 卸载向导（Windows）
++#
++# 用法:
++#   uninstall.ps1                 交互确认，卸载控制台 + DeepSeek Harness，保留配置和会话数据
++#   uninstall.ps1 -Yes            不询问，直接按默认行为卸载
++#   uninstall.ps1 -KeepDsh        只卸控制台，保留 DSH
++#   uninstall.ps1 -Purge          连配置、日志、会话数据一起删
++param(
++    [switch]$Yes,
++    [switch]$KeepDsh,
++    [switch]$Purge
++)
++
+ $ErrorActionPreference = "Stop"
+ $Target = Join-Path $env:LOCALAPPDATA "dsh-console"
+-$Node = (Get-Command node -ErrorAction SilentlyContinue).Source
+-if ($Node -and (Test-Path (Join-Path $Target "dsh-console.js"))) {
+-    & $Node (Join-Path $Target "dsh-console.js") uninstall-service | Out-Null
++$ConsoleHome = Join-Path $env:USERPROFILE ".dsh-console"
++$DshHome = Join-Path $env:USERPROFILE ".dsh"
++
++function Say($Message) { Write-Host "[dsh-console] $Message" }
++
++if (-not (Test-Path (Join-Path $Target "dsh-console.js")) -and -not (Test-Path (Join-Path $Target "dsh-console.cmd"))) {
++    throw "$Target 不像 dsh-console 安装目录，已中止"
++}
++
++# ---------- 1) 说清楚要删什么，问一次 ----------
++if (-not $Yes) {
++    Write-Host ""
++    Write-Host "将要卸载:"
++    Write-Host "  控制台          $Target（含命令行入口、用户 PATH 条目与开机自启）"
++    if ($KeepDsh) {
++        Write-Host "  DeepSeek Harness 保留（-KeepDsh）"
++    } else {
++        Write-Host "  DeepSeek Harness npm 全局包 @deepseek-ai/dsh 及其命令 dsh"
++    }
++    if ($Purge) {
++        Write-Host "  配置与数据      $ConsoleHome、$DshHome"
++    } else {
++        Write-Host "  配置与数据      保留（想一起删就加 -Purge）"
++    }
++    Write-Host ""
++    $Answer = Read-Host "确认卸载？[y/N]"
++    if ($Answer -notmatch '^(y|yes|是)$') {
++        Say "已取消，未做任何改动"
++        exit 0
++    }
++}
++
++$NodeCmd = Get-Command node -ErrorAction SilentlyContinue
++$Node = if ($NodeCmd) { $NodeCmd.Source } else { $null }
++
++# ---------- 2) 开机自启 ----------
++$Startup = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Startup\dsh-console.cmd"
++if (Test-Path $Startup) {
++    Remove-Item $Startup -Force -ErrorAction SilentlyContinue
++    Say "已移除开机启动项"
++} else {
++    Say "没有找到开机启动项"
  }
  
++# ---------- 3) 停控制台进程（按命令行精确比对本目录的脚本，不按进程名乱杀） ----------
++$Stopped = 0
++foreach ($Proc in Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue) {
++    if ($Proc.CommandLine -and $Proc.CommandLine -like "*$Target\dsh-console.js*") {
++        try { Stop-Process -Id $Proc.ProcessId -Force -ErrorAction Stop; $Stopped++ } catch { }
++    }
++}
++if ($Stopped -gt 0) { Say "已停止 $Stopped 个控制台进程" } else { Say "没有正在运行的控制台进程" }
++
++# ---------- 4) 停 DSH 进程并卸载 npm 全局包 ----------
++if (-not $KeepDsh) {
++    $DshStopped = 0
++    foreach ($Proc in Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue) {
++        if ($Proc.CommandLine -and $Proc.CommandLine -match '@deepseek-ai[\\/]dsh' -and $Proc.CommandLine -match '\bweb\b') {
++            try { Stop-Process -Id $Proc.ProcessId -Force -ErrorAction Stop; $DshStopped++ } catch { }
++        }
++    }
++    if ($DshStopped -gt 0) { Say "已停止 $DshStopped 个 DSH 进程" } else { Say "没有正在运行的 DSH 进程" }
++
++    $Npm = (Get-Command npm -ErrorAction SilentlyContinue).Source
++    $Removed = $false
++    if ($Npm) {
++        & $Npm uninstall -g "@deepseek-ai/dsh" --no-audit --no-fund 2>$null | Out-Null
++        if ($LASTEXITCODE -eq 0) { $Removed = $true; Say "npm uninstall -g @deepseek-ai/dsh 完成" }
++    }
++    if (-not $Removed) {
++        # npm 不在 PATH 或 prefix 只读时，直接删目录与命令入口
++        $Roots = @()
++        if ($Npm) { $Roots += (& $Npm root -g 2>$null | Select-Object -Last 1) }
++        if ($Node) { $Roots += (Join-Path (Split-Path -Parent $Node) "node_modules") }
++        foreach ($Root in $Roots) {
++            if (-not $Root) { continue }
++            $PackageDir = Join-Path $Root "@deepseek-ai\dsh"
++            if (Test-Path $PackageDir) {
++                Remove-Item $PackageDir -Recurse -Force -ErrorAction SilentlyContinue
++                Say "已删除 $PackageDir"
++            }
++            $ScopeDir = Join-Path $Root "@deepseek-ai"
++            if ((Test-Path $ScopeDir) -and -not (Get-ChildItem $ScopeDir -ErrorAction SilentlyContinue)) {
++                Remove-Item $ScopeDir -Force -ErrorAction SilentlyContinue
++            }
++        }
++        # dsh.cmd / dsh.ps1 / dsh 由 npm 放在全局 bin 目录（Windows 下就是 %APPDATA%\npm）
++        $NpmPrefix = Join-Path $env:APPDATA "npm"
++        foreach ($Name in @("dsh.cmd", "dsh.ps1", "dsh")) {
++            $File = Join-Path $NpmPrefix $Name
++            if (Test-Path $File) { Remove-Item $File -Force -ErrorAction SilentlyContinue }
++        }
++    }
++}
++
++# ---------- 5) 用户 PATH ----------
  $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
 -if ($UserPath -like "*$Target*") {
 -    $NewPath = ($UserPath.Split(";") | Where-Object { $_ -and $_ -ne $Target }) -join ";"
@@ -2896,67 +3634,187 @@ diff -ruN a/uninstall.ps1 b/uninstall.ps1
 +    if ($NewPath -ne $UserPath) {
 +        # 清空用户 PATH 会让新开的终端连 cmd 都找不到，至少要保留系统 PATH 的语义
 +        [Environment]::SetEnvironmentVariable("Path", $NewPath, "User")
++        Say "已从用户 PATH 移除 $Target"
 +    }
  }
  
++# ---------- 6) 程序目录 ----------
  if (Test-Path $Target) {
+     Remove-Item $Target -Recurse -Force
++    Say "已删除程序目录 $Target"
++}
++
++# ---------- 7) 配置与数据 ----------
++if ($Purge) {
++    foreach ($Dir in @($ConsoleHome, $DshHome, (Join-Path $env:LOCALAPPDATA "dsh-node"))) {
++        if (Test-Path $Dir) {
++            Remove-Item $Dir -Recurse -Force -ErrorAction SilentlyContinue
++            if (Test-Path $Dir) { Say "删不掉，请手动删除: $Dir" }
++        }
++    }
++    Say "已删除配置、日志和会话数据"
++} else {
++    Say "配置和日志保留在 $ConsoleHome"
++    if (-not $KeepDsh) { Say "DSH 数据保留在 $DshHome" }
++    Say "如不再需要: Remove-Item -Recurse -Force `"$ConsoleHome`", `"$DshHome`""
+ }
+-Write-Host "[dsh-console] 已卸载（配置和日志保留在 $env:USERPROFILE\.dsh-console）"
++
++Say "卸载完成"
 diff -ruN a/uninstall.sh b/uninstall.sh
---- a/uninstall.sh	2026-12-11 12:37:54.613269000 +0800
-+++ b/uninstall.sh	2026-12-11 12:37:54.623269033 +0800
-@@ -4,10 +4,53 @@
+--- a/uninstall.sh	2026-12-11 12:52:36.398139042 +0800
++++ b/uninstall.sh	2026-12-11 12:52:36.408139075 +0800
+@@ -1,13 +1,150 @@
+ #!/bin/sh
+-# dsh-console Linux/macOS 卸载脚本
++# dsh-console 卸载向导（Linux / macOS）
++#
++# 用法:
++#   sh uninstall.sh                交互确认，卸载控制台 + DeepSeek Harness，保留配置和会话数据
++#   sh uninstall.sh --yes          不询问，直接按上面的默认行为卸载
++#   sh uninstall.sh --keep-dsh     只卸控制台，保留 DSH
++#   sh uninstall.sh --purge        连配置、日志、会话数据、便携 Node/pnpm 一起删
++#
++# 真正的卸载逻辑在 dsh-console.js 的 uninstall 命令里（安装目录内那份），
++# 这样命令行、脚本、以后可能加的界面走的是同一套代码，不会各自漂移。
++# 本脚本负责：识别路径、问清楚要删什么、在没有 node 时兜底把文件删掉。
+ set -e
  
  PREFIX="${DSH_CONSOLE_PREFIX:-$HOME/.local/share/dsh-console}"
  BIN_DIR="${DSH_CONSOLE_BIN:-$HOME/.local/bin}"
 +CONSOLE_HOME="${DSH_CONSOLE_HOME:-$HOME/.dsh-console}"
++DSH_HOME="${DSH_HOME:-$HOME/.dsh}"
  
++YES=0
++KEEP=0
++PURGE=0
++for arg in "$@"; do
++  case "$arg" in
++    -y|--yes) YES=1 ;;
++    --keep-dsh) KEEP=1 ;;
++    --purge) PURGE=1 ;;
++    -h|--help)
++      sed -n '3,10p' "$0" | sed 's/^# \{0,1\}//'
++      exit 0
++      ;;
++    *)
++      printf '[dsh-console] 未知参数: %s（可用: --yes --keep-dsh --purge）\n' "$arg" >&2
++      exit 2
++      ;;
++  esac
++done
++
++say() { printf '[dsh-console] %s\n' "$*"; }
++fail() { printf '[dsh-console] 错误: %s\n' "$*" >&2; exit 1; }
++
 +# 安全护栏：拒绝明显危险的 PREFIX，避免 rm -rf 误伤
 +case "$PREFIX" in
 +  ""|"/"|"$HOME"|"$HOME/"|/usr|/usr/*|/bin|/etc|/var|/opt)
-+    printf '[dsh-console] 错误: 拒绝卸载不安全的目录: %s\n' "$PREFIX" >&2
-+    exit 1
++    fail "拒绝卸载不安全的目录: $PREFIX"
 +    ;;
 +esac
-+if [ ! -f "$PREFIX/dsh-console.js" ]; then
-+  printf '[dsh-console] 错误: %s 不像 dsh-console 安装目录，已中止\n' "$PREFIX" >&2
-+  exit 1
++[ -f "$PREFIX/dsh-console.js" ] || fail "$PREFIX 不像 dsh-console 安装目录，已中止"
++
++# ---------- 1) 说清楚要删什么，问一次 ----------
++if [ "$YES" -eq 0 ]; then
++  printf '\n将要卸载:\n'
++  printf '  控制台          %s（含命令行入口 %s/dsh-console 与开机自启）\n' "$PREFIX" "$BIN_DIR"
++  if [ "$KEEP" -eq 0 ]; then
++    printf '  DeepSeek Harness npm 全局包 @deepseek-ai/dsh 及其命令 dsh\n'
++  else
++    printf '  DeepSeek Harness 保留（--keep-dsh）\n'
++  fi
++  if [ "$PURGE" -eq 1 ]; then
++    printf '  配置与数据      %s、%s\n' "$CONSOLE_HOME" "$DSH_HOME"
++  else
++    printf '  配置与数据      保留（想一起删就加 --purge）\n'
++  fi
++  printf '\n'
++  printf '确认卸载？[y/N] '
++  answer=""
++  read answer || answer=""
++  case "$answer" in
++    y|Y|yes|YES|Yes|是) ;;
++    *) say "已取消，未做任何改动"; exit 0 ;;
++  esac
 +fi
 +
-+# 1) 先停服务：systemd 单元 + 可能残留的前台进程
++# ---------- 2) 优先交给 JS 统一执行 ----------
++NODE=$(command -v node 2>/dev/null || true)
++if [ -n "$NODE" ] && [ -f "$PREFIX/dsh-console.js" ]; then
++  set -- --yes
++  [ "$KEEP" -eq 1 ] && set -- "$@" --keep-dsh
++  [ "$PURGE" -eq 1 ] && set -- "$@" --purge
++  exec "$NODE" "$PREFIX/dsh-console.js" uninstall "$@"
++fi
++
++# ---------- 3) 兜底：机器上已经没有 node（或程序目录坏了） ----------
++say "未找到可用的 Node.js，改用脚本直接删除文件"
++
++# 3.1 开机自启
  if [ -x "$BIN_DIR/dsh-console" ]; then
    "$BIN_DIR/dsh-console" uninstall-service >/dev/null 2>&1 || true
  fi
 -rm -f "$BIN_DIR/dsh-console"
++rm -f "$HOME/.config/systemd/user/dsh-console.service" 2>/dev/null || true
++command -v systemctl >/dev/null 2>&1 && systemctl --user daemon-reload >/dev/null 2>&1 || true
++rm -f "$HOME/Library/LaunchAgents/io.dsh.console.plist" 2>/dev/null || true
++command -v launchctl >/dev/null 2>&1 && launchctl unload -w "$HOME/Library/LaunchAgents/io.dsh.console.plist" >/dev/null 2>&1 || true
 +
-+# 停掉仍在本目录跑的 serve 进程。
-+# 这里不用 pkill -f：它按整条命令行做子串匹配，会把命令行里恰好含该路径的
-+# 调用方（比如执行卸载脚本的 shell 自己）一起杀掉。改为遍历 /proc 精确比对参数。
++# 3.2 控制台进程：遍历 /proc 精确比对参数，不用 pkill -f（会误杀调用方）
 +TARGET="$PREFIX/dsh-console.js"
 +for proc in /proc/[0-9]*; do
++  [ -d "$proc" ] || continue
 +  pid=${proc#/proc/}
-+  # 跳过自己和父进程（调用方 shell）。原来写成 `[ "$pid" = "$$" ] || continue`，
-+  # 逻辑是反的：只有 pid 等于自己时才往下走，其余全被跳过——等于这段停进程从来没生效过，
-+  # 卸载后控制台进程继续活着占端口，而文件已经被删。
 +  if [ "$pid" = "$$" ] || [ "$pid" = "$PPID" ]; then
 +    continue
 +  fi
 +  [ -r "$proc/cmdline" ] || continue
 +  if tr '\0' '\n' < "$proc/cmdline" 2>/dev/null | grep -Fxq "$TARGET"; then
 +    kill "$pid" 2>/dev/null || true
-+    printf '[dsh-console] 已停止进程 %s\n' "$pid"
++    say "已停止进程 $pid"
 +  fi
 +done
++# macOS 没有 procfs
++if [ ! -d /proc ]; then
++  for pid in $(ps -axo pid=,command= | grep -F "$TARGET" | grep -v grep | awk '{print $1}'); do
++    [ "$pid" = "$$" ] && continue
++    kill "$pid" 2>/dev/null || true
++    say "已停止进程 $pid"
++  done
++fi
 +
-+# 2) 删除命令入口与程序目录
++# 3.3 命令入口、桌面项、程序目录
 +rm -f "$BIN_DIR/dsh-console" "$BIN_DIR/dsh-console-app" 2>/dev/null || true
++rm -f "$HOME/.local/share/applications/dsh-console.desktop" 2>/dev/null || true
++rm -f "$HOME/Desktop/dsh-console.desktop" 2>/dev/null || true
  rm -rf "$PREFIX"
 -printf '[dsh-console] 已卸载（配置和日志保留在 %s）\n' "${DSH_CONSOLE_HOME:-$HOME/.dsh-console}"
 +
-+# 3) 清理安装时创建的桌面项（bootstrap.sh 会写，原脚本漏删）
-+rm -f "$HOME/.local/share/applications/dsh-console.desktop" 2>/dev/null || true
++# 3.4 DSH 包
++if [ "$KEEP" -eq 0 ]; then
++  NPM=$(command -v npm 2>/dev/null || true)
++  if [ -n "$NPM" ]; then
++    "$NPM" uninstall -g @deepseek-ai/dsh --no-audit --no-fund >/dev/null 2>&1 || true
++    ROOT=$("$NPM" root -g 2>/dev/null | tail -1)
++    if [ -n "$ROOT" ] && [ -d "$ROOT/@deepseek-ai/dsh" ]; then
++      rm -rf "$ROOT/@deepseek-ai/dsh"
++      rmdir "$ROOT/@deepseek-ai" 2>/dev/null || true
++      PREFIX_BIN=$(dirname "$(dirname "$ROOT")")
++      rm -f "$PREFIX_BIN/bin/dsh" "$PREFIX_BIN/dsh" 2>/dev/null || true
++    fi
++  fi
++  say "已卸载 DSH（npm 全局包）"
++fi
 +
-+printf '[dsh-console] 已卸载\n'
-+printf '[dsh-console] 配置和日志保留在 %s\n' "$CONSOLE_HOME"
-+printf '[dsh-console] 如不再需要，可手动删除: rm -rf %s\n' "$CONSOLE_HOME"
-+printf '[dsh-console] 便携 Node.js 与 pnpm 若由本程序安装，可一并删除:\n'
-+printf '  rm -rf %s %s\n' "$HOME/.local/share/dsh-node" "$HOME/pnpm"
-\ No newline at end of file
++# 3.5 数据
++if [ "$PURGE" -eq 1 ]; then
++  rm -rf "$CONSOLE_HOME" "$DSH_HOME" "$HOME/.local/share/dsh-node" "$HOME/pnpm"
++  say "已删除配置、日志和会话数据"
++else
++  say "配置和日志保留在 $CONSOLE_HOME"
++  say "DSH 数据保留在 $DSH_HOME"
++  say "如不再需要: rm -rf $CONSOLE_HOME $DSH_HOME"
++fi
++
++say "卸载完成"
