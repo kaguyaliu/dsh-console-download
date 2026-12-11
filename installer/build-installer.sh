@@ -21,5 +21,7 @@ rm -rf build
 mkdir -p "$DIST"
 tar -xzf "$SRC" -C "$DIST" --strip-components=1
 
-makensis -DAPPVER="$VER" -DDIST="$DIST" -DOUTFILE="$ROOT/releases/dsh-console-$VER-setup.exe" nsis/setup.nsi
+# 脚本路径必须给绝对的：${__FILEDIR__} 是相对 .nsi 自身的路径，
+# 相对路径会让 Icon 指令找错地方（报 can't open file）
+makensis -DAPPVER="$VER" -DDIST="$DIST" -DOUTFILE="$ROOT/releases/dsh-console-$VER-setup.exe" "$(pwd)/nsis/setup.nsi"
 echo "已生成 releases/dsh-console-$VER-setup.exe"

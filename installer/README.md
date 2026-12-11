@@ -6,16 +6,21 @@ NSIS 脚本，产出单文件 `setup.exe`：欢迎 → 选目录 → 勾选项 �
 ```
 installer/
 ├── nsis/setup.nsi        # 安装与卸载向导
+├── nsis/app.ico          # 图标（安装器窗口、快捷方式、控制面板条目）
+├── nsis/make-icon.py     # 生成 app.ico，改颜色重跑这个
 └── build-installer.sh    # 打 exe
 ```
+
+图标不用 PIL 的 `save(format="ICO")`：它在 128/256 这类尺寸上会写 PNG 压缩条目，
+NSIS 的加载器只认经典 BMP 条目，会报 `can't open file`。`make-icon.py` 里手工拼的 ICO。
 
 ## 构建
 
 ```bash
-# 先有 releases/dsh-console-1.7.5.tar.gz
+# 先有 releases/dsh-console-1.7.6.tar.gz
 sudo apt-get install -y nsis        # 只需一次
-cd installer && ./build-installer.sh 1.7.5
-# → releases/dsh-console-1.7.5-setup.exe
+cd installer && ./build-installer.sh 1.7.6
+# → releases/dsh-console-1.7.6-setup.exe
 
 cd .. && node tools/release.mjs sign releases/
 ```
@@ -35,9 +40,15 @@ cd .. && node tools/release.mjs sign releases/
 |---|---|
 | `/S` | 静默安装（不显示向导） |
 | `/D=路径` | 指定安装目录（必须放在最后，NSIS 标准） |
-| `-dir 路径` | 同上，兼容旧版安装器 |
+| `-dir 路径` | 同上，兼容旧版安装器（引号会被剥掉；路径带空格请用 `/D=`） |
 | `-no-start` | 装完不启动控制台 |
 | `uninst.exe /S` | 静默卸载 |
+
+## 升级
+
+装过旧版时，向导启动先读 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\DSHConsole`
+的 `DisplayVersion`：版本不同就弹一句"检测到 1.7.x，将升级到 1.7.6，配置、插件和会话都保留"，
+并把安装目录预填成上次那个。选「否」直接退出，不动任何文件。
 
 ## 已知限制
 

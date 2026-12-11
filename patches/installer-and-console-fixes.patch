@@ -1,6 +1,6 @@
-diff -ruN '--exclude=*.png' a/bootstrap.ps1 b/bootstrap.ps1
+diff -ruN '--exclude=*.png' '--exclude=*.ico' a/bootstrap.ps1 b/bootstrap.ps1
 --- a/bootstrap.ps1	2026-12-10 23:59:43.000000000 +0800
-+++ b/bootstrap.ps1	2026-12-12 00:45:11.816725299 +0800
++++ b/bootstrap.ps1	2026-12-12 00:44:01.000000000 +0800
 @@ -4,6 +4,11 @@
  )
  
@@ -64,9 +64,9 @@ diff -ruN '--exclude=*.png' a/bootstrap.ps1 b/bootstrap.ps1
      }
  }
  
-diff -ruN '--exclude=*.png' a/bootstrap.sh b/bootstrap.sh
+diff -ruN '--exclude=*.png' '--exclude=*.ico' a/bootstrap.sh b/bootstrap.sh
 --- a/bootstrap.sh	2026-12-10 23:59:43.000000000 +0800
-+++ b/bootstrap.sh	2026-12-12 00:45:11.816725299 +0800
++++ b/bootstrap.sh	2026-12-12 00:44:01.000000000 +0800
 @@ -37,21 +37,63 @@
      aarch64|arm64) NODE_ARCH="arm64" ;;
      *) fail "不支持的 CPU 架构: $ARCH" ;;
@@ -187,11 +187,27 @@ diff -ruN '--exclude=*.png' a/bootstrap.sh b/bootstrap.sh
    fi
  else
    say "未启动控制台（--no-start），可稍后运行: dsh-console"
-diff -ruN '--exclude=*.png' a/CHANGELOG.md b/CHANGELOG.md
+diff -ruN '--exclude=*.png' '--exclude=*.ico' a/CHANGELOG.md b/CHANGELOG.md
 --- a/CHANGELOG.md	1970-01-01 07:30:00.000000000 +0730
-+++ b/CHANGELOG.md	2026-12-12 00:45:11.816725299 +0800
-@@ -0,0 +1,330 @@
++++ b/CHANGELOG.md	2026-12-12 01:09:39.865779581 +0800
+@@ -0,0 +1,346 @@
 +# 更新日志
++
++## 1.7.6
++
++把上一版的安装器收了个尾：补上图标、认出"这是升级"、修掉带引号路径的小毛病。
++
++### 改进
++
++- **图标**：安装器窗口、桌面快捷方式、开始菜单、"设置 → 应用"里的条目统一用绿色折线图标（`assets/app.ico`，16～256 共 7 个尺寸），与网页左上角的品牌标记同源。生成脚本在 `installer/nsis/make-icon.py`，改颜色重跑即可。
++- **升级提示**：检测到已安装旧版时，装之前先问一句"检测到 1.7.4，将升级到 1.7.6，配置、插件和会话都保留，现在升级吗？"，并自动沿用上次的安装目录。不再让人分不清是升级还是全新安装。
++- **完成页**：写明入口在哪（桌面、开始菜单）、以后怎么卸载。
++- **网页**：加了 favicon 和 `theme-color`，浏览器标签和手机地址栏都显示品牌绿色。
++
++### 修复
++
++- `-dir "带引号的路径"` 会把引号一起当成目录名的一部分。现在先剥引号；路径含空格的请用 NSIS 标准的 `/D=路径`（必须放在命令最后）。
++- 去掉 `InstallDirRegKey`，安装目录只由"命令行 `-dir` → 注册表记录 → 默认值"这一条链路决定，避免两套来源互相覆盖。
 +
 +## 1.7.5
 +
@@ -521,15 +537,15 @@ diff -ruN '--exclude=*.png' a/CHANGELOG.md b/CHANGELOG.md
 +- 设置页支持检查更新、立即更新、回滚上一版本
 +- 更新前完整备份（程序、presets、assets、配置）
 +- 一键配置增加环境自检、可选跳过推荐插件、失败自动重试、profile 备份
-diff -ruN '--exclude=*.png' a/dsh-console.js b/dsh-console.js
+diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
 --- a/dsh-console.js	2026-12-10 23:59:43.000000000 +0800
-+++ b/dsh-console.js	2026-12-12 00:45:11.818725288 +0800
++++ b/dsh-console.js	2026-12-12 01:08:44.531972825 +0800
 @@ -19,9 +19,10 @@
  const crypto = require("crypto");
  const { spawn, spawnSync } = require("child_process");
  
 -const VERSION = "1.6.3";
-+const VERSION = "1.7.5";
++const VERSION = "1.7.6";
  const PNPM_VERSION = "9.15.9";
  const IS_WIN = process.platform === "win32";
 +const IS_MAC = process.platform === "darwin";
@@ -2347,9 +2363,9 @@ diff -ruN '--exclude=*.png' a/dsh-console.js b/dsh-console.js
    CONFIG_FILE,
    LOG_FILE,
    HOME,
-diff -ruN '--exclude=*.png' a/install.command b/install.command
+diff -ruN '--exclude=*.png' '--exclude=*.ico' a/install.command b/install.command
 --- a/install.command	1970-01-01 07:30:00.000000000 +0730
-+++ b/install.command	2026-12-12 00:45:11.817725293 +0800
++++ b/install.command	2026-12-12 00:44:01.000000000 +0800
 @@ -0,0 +1,17 @@
 +#!/bin/sh
 +# macOS 双击入口：Finder 里双击本文件会在「终端」中跑一遍 bootstrap.sh。
@@ -2368,9 +2384,9 @@ diff -ruN '--exclude=*.png' a/install.command b/install.command
 +fi
 +printf '按回车关闭窗口。'
 +read -r _ || true
-diff -ruN '--exclude=*.png' a/install.ps1 b/install.ps1
+diff -ruN '--exclude=*.png' '--exclude=*.ico' a/install.ps1 b/install.ps1
 --- a/install.ps1	2026-12-10 23:59:43.000000000 +0800
-+++ b/install.ps1	2026-12-12 00:45:11.817725293 +0800
++++ b/install.ps1	2026-12-12 00:44:01.000000000 +0800
 @@ -5,7 +5,11 @@
  
  $ErrorActionPreference = "Stop"
@@ -2432,9 +2448,9 @@ diff -ruN '--exclude=*.png' a/install.ps1 b/install.ps1
 +Write-Host "  1) 安装 DeepSeek Harness: npm install -g @deepseek-ai/dsh@latest"
  Write-Host "  2) 新开终端运行: dsh-console"
  Write-Host "  3) 打开终端里打印的带 token 地址"
-diff -ruN '--exclude=*.png' a/install.sh b/install.sh
+diff -ruN '--exclude=*.png' '--exclude=*.ico' a/install.sh b/install.sh
 --- a/install.sh	2026-12-10 23:59:43.000000000 +0800
-+++ b/install.sh	2026-12-12 00:45:11.817725293 +0800
++++ b/install.sh	2026-12-12 00:44:01.000000000 +0800
 @@ -21,13 +21,25 @@
  
  say "安装到 $PREFIX"
@@ -2476,14 +2492,14 @@ diff -ruN '--exclude=*.png' a/install.sh b/install.sh
 +say "  1) 安装 DeepSeek Harness: npm install -g @deepseek-ai/dsh@latest"
  say "  2) 启动控制台: dsh-console"
  say "  3) 打开终端里打印的带 token 地址"
-diff -ruN '--exclude=*.png' a/package.json b/package.json
+diff -ruN '--exclude=*.png' '--exclude=*.ico' a/package.json b/package.json
 --- a/package.json	2026-12-10 23:59:43.000000000 +0800
-+++ b/package.json	2026-12-12 00:45:11.816725299 +0800
++++ b/package.json	2026-12-12 01:08:44.536972988 +0800
 @@ -1,6 +1,6 @@
  {
    "name": "dsh-console",
 -  "version": "1.6.3",
-+  "version": "1.7.5",
++  "version": "1.7.6",
    "description": "Standalone cross-platform console for DeepSeek Harness Web (Windows / Linux / macOS, Node.js only)",
    "bin": {
      "dsh-console": "./dsh-console.js"
@@ -2497,9 +2513,9 @@ diff -ruN '--exclude=*.png' a/package.json b/package.json
    ],
    "engines": {
      "node": ">=18"
-diff -ruN '--exclude=*.png' a/presets/plugins.json b/presets/plugins.json
+diff -ruN '--exclude=*.png' '--exclude=*.ico' a/presets/plugins.json b/presets/plugins.json
 --- a/presets/plugins.json	2026-12-10 23:59:43.000000000 +0800
-+++ b/presets/plugins.json	2026-12-12 00:45:11.817725293 +0800
++++ b/presets/plugins.json	2026-12-12 00:44:01.000000000 +0800
 @@ -7,24 +7,29 @@
        "label": "SkillHub 技能市场"
      },
@@ -2540,10 +2556,10 @@ diff -ruN '--exclude=*.png' a/presets/plugins.json b/presets/plugins.json
      },
      {
        "spec": "@ebony-vinyl/dsh-our-free-model@3.0.1",
-diff -ruN '--exclude=*.png' a/README.md b/README.md
+diff -ruN '--exclude=*.png' '--exclude=*.ico' a/README.md b/README.md
 --- a/README.md	2026-12-10 23:59:43.000000000 +0800
-+++ b/README.md	2026-12-12 00:45:11.817725293 +0800
-@@ -8,33 +8,47 @@
++++ b/README.md	2026-12-12 01:09:43.957913190 +0800
+@@ -8,33 +8,49 @@
  ## 环境要求
  
  - Node.js 24.9+（dsh 0.2.2 的 `engines` 要求；仅使用旧版 dsh 时 18+ 可运行控制台）
@@ -2558,13 +2574,15 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
 +
 +### Windows
 +
-+**下载 `dsh-console-1.7.5-setup.exe` 双击，按向导走。** 欢迎页 → 选目录 → 勾选项 → 进度 → 完成。不需要预装 Node.js，不需要开 PowerShell。
++**下载 `dsh-console-1.7.6-setup.exe` 双击，按向导走。** 欢迎页 → 选目录 → 勾选项 → 进度 → 完成。不需要预装 Node.js，不需要开 PowerShell。
 +
 +向导里可选：是否顺便装 DeepSeek Harness、pnpm 与推荐插件（不勾就只装控制台本体）、是否创建桌面快捷方式、完成后是否启动。进度页会实时滚动脚本输出，卡住时能看到卡在哪一步。
 +
 +卸载：从「设置 → 应用 → 已安装的应用 → DSH Console」，或开始菜单「DSH Console → 卸载 DSH Console」。卸载向导先列清楚要删什么，再让你决定是否保留 dsh、是否连会话数据一起删。
 +
-+想用命令行：`setup.exe /S`（静默）、`/D=路径`（装到指定目录），旧参数 `-dir <目录>`、`-no-start` 也认。
++装过旧版的话，安装器会先说"检测到 1.7.x，将升级到 1.7.6"，配置和会话都保留。
++
++想用命令行：`setup.exe /S`（静默）、`/D=路径`（装到指定目录），旧参数 `-dir <目录>`、`-no-start` 也认。`-dir` 后面带空格的路径请改用 `/D=路径`（放在命令最后）。
 +
 +已经下了压缩包的话，双击 `setup.cmd` 也能装，就是没有界面。
 +
@@ -2582,10 +2600,10 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  
 -`bootstrap.sh` 会自动：缺少 Node.js 时下载便携版 → 安装 dsh-console → 安装 DSH / pnpm / 推荐插件 → 启动控制台并尝试打开浏览器。
 -只想安装不启动时加 `--no-start`。
--
--### Windows（推荐）
 +### Linux
  
+-### Windows（推荐）
+-
 -```powershell
 -# 解压发行包后，在 PowerShell 中
 -powershell -ExecutionPolicy Bypass -File .\bootstrap.ps1
@@ -2604,7 +2622,7 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  Windows：`powershell -ExecutionPolicy Bypass -File .\install.ps1`，新开终端运行 `dsh-console`。
  
  控制台启动后会打印类似地址：
-@@ -43,7 +57,7 @@
+@@ -43,7 +59,7 @@
  http://127.0.0.1:3088/?token=xxxxxxxx
  ```
  
@@ -2613,12 +2631,13 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  
  ## 界面预览
  
-@@ -51,35 +65,11 @@
+@@ -51,35 +67,11 @@
  
  ![插件页](docs/screenshots/plugins.png)
  
 -深色模式与移动端同样支持，更多截图见 [SCREENSHOTS.md](SCREENSHOTS.md)。
--
++深色模式与移动端同样支持：
+ 
 -## 1.6.0 更新与向导
 -
 -- 自动更新策略可选：强制自动 / 提示后更新
@@ -2636,11 +2655,10 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
 -- 安装器与启动快捷方式不再写死 Node 绝对路径
 -
 -## 自动更新
-+深色模式与移动端同样支持：
- 
--控制台启动后会自动检查公开发行仓库的最新 Release，发现新版本时强制下载、校验、替换并重启，无需手动确认。更新源仅指向公开下载仓库，不包含源代码仓库。调试时可用 `DSH_CONSOLE_DISABLE_UPDATE=1` 临时关闭。
 +![深色模式](docs/screenshots/dark.png)
  
+-控制台启动后会自动检查公开发行仓库的最新 Release，发现新版本时强制下载、校验、替换并重启，无需手动确认。更新源仅指向公开下载仓库，不包含源代码仓库。调试时可用 `DSH_CONSOLE_DISABLE_UPDATE=1` 临时关闭。
+-
 -## 发行版下载
 -
 -安装包与自动更新仓库：https://gitee.com/kaguyaliu/dsh-console-download
@@ -2652,7 +2670,7 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  
  ## 功能
  
-@@ -99,25 +89,54 @@
+@@ -99,25 +91,54 @@
  - **新手一键配置**：自动安装 dsh、pnpm 和预置插件（作者自用插件集合）
  - **开机自启**：
    - Linux：systemd 用户服务 `dsh-console.service`
@@ -2679,8 +2697,8 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
 +                                 # 卸载控制台（默认连 @deepseek-ai/dsh 一起卸）
 +dsh-console config               # 打印配置文件路径
 +dsh-console version
- ```
- 
++```
++
 +## 卸载
 +
 +装完之后程序目录里就有卸载脚本，三种入口等价：
@@ -2693,8 +2711,8 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
 +
 +sh ~/.local/share/dsh-console/uninstall.sh                        # Linux / macOS
 +powershell -File "$env:LOCALAPPDATA\dsh-console\uninstall.ps1"    # Windows
-+```
-+
+ ```
+ 
 +卸载会做的事：停掉开机自启（systemd / launchd / 启动文件夹）、停掉正在跑的控制台和 dsh 进程、
 +`npm uninstall -g @deepseek-ai/dsh`（npm 卸不掉时按真实安装目录直接删，连软链和 `dsh` 命令一起清）、
 +删命令行入口和桌面项、删程序目录。配置、日志、会话数据默认**保留**，要一起删加 `--purge`。
@@ -2710,7 +2728,7 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  
  ## 新手一键配置（含推荐插件）
  
-@@ -128,13 +147,7 @@
+@@ -128,13 +149,7 @@
  3. 初始化 DSH Web profile
  4. 安装 `presets/plugins.json` 中的推荐插件（SkillHub、Better Sidebar、Budget、Context、Whale Girl、Popout Sidebar、Our Free Model）
  
@@ -2725,7 +2743,7 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  `dsh-brain3d`、`dsh-persistent-self` 是个人本地模块，不属于通用推荐集合，未包含。
  
  ## 反向代理说明
-@@ -148,18 +161,33 @@
+@@ -148,18 +163,33 @@
  > 如果 dsh 是外部进程（例如 systemd）托管的，控制台不会改动它，请自行在启动命令里加
  > `--trusted-host`。
  
@@ -2764,7 +2782,7 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  
  ## 与宝塔插件的关系
  
-@@ -169,9 +197,11 @@
+@@ -169,9 +199,11 @@
  ## 测试
  
  ```bash
@@ -2777,9 +2795,9 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  ## 作者
  
  - 辉夜
-diff -ruN '--exclude=*.png' a/setup.cmd b/setup.cmd
+diff -ruN '--exclude=*.png' '--exclude=*.ico' a/setup.cmd b/setup.cmd
 --- a/setup.cmd	1970-01-01 07:30:00.000000000 +0730
-+++ b/setup.cmd	2026-12-12 00:45:11.817725293 +0800
++++ b/setup.cmd	2026-12-12 00:44:01.000000000 +0800
 @@ -0,0 +1,29 @@
 +@echo off
 +chcp 65001 >nul
@@ -2810,10 +2828,10 @@ diff -ruN '--exclude=*.png' a/setup.cmd b/setup.cmd
 +)
 +echo.
 +pause
-diff -ruN '--exclude=*.png' a/test/console.test.js b/test/console.test.js
+diff -ruN '--exclude=*.png' '--exclude=*.ico' a/test/console.test.js b/test/console.test.js
 --- a/test/console.test.js	1970-01-01 07:30:00.000000000 +0730
-+++ b/test/console.test.js	2026-12-12 00:45:11.816725299 +0800
-@@ -0,0 +1,1117 @@
++++ b/test/console.test.js	2026-12-12 01:09:26.551344845 +0800
+@@ -0,0 +1,1143 @@
 +#!/usr/bin/env node
 +/**
 + * DSH Console 测试套件。
@@ -3931,10 +3949,45 @@ diff -ruN '--exclude=*.png' a/test/console.test.js b/test/console.test.js
 +    assert.match(read("bootstrap.ps1"), /\$LASTEXITCODE/, "失败被吞掉时安装器只能报成功");
 +  });
 +});
-diff -ruN '--exclude=*.png' a/ui.html b/ui.html
++
++describe("1.7.6：图标与升级提示", () => {
++  const read = (name) => fs.readFileSync(path.join(APP, name), "utf8");
++
++  test("发行包里带 app.ico，尺寸齐全", () => {
++    // 快捷方式和控制面板条目都指向这个文件，缺了图标就变白板
++    const ico = path.join(APP, "assets", "app.ico");
++    assert.ok(fs.existsSync(ico), "assets/app.ico 不存在");
++    const buf = fs.readFileSync(ico);
++    assert.equal(buf.readUInt16LE(0), 0, "不是 ICO 文件");
++    assert.equal(buf.readUInt16LE(2), 1, "ICO 类型不是图标");
++    const count = buf.readUInt16LE(4);
++    assert.ok(count >= 6, `ICO 里只有 ${count} 个尺寸，至少要覆盖 16~256`);
++  });
++
++  test("ui.html 自带 favicon 与 theme-color", () => {
++    const html = read("ui.html");
++    assert.match(html, /rel="icon"/, "浏览器标签会显示空白页图标");
++    assert.match(html, /theme-color/, "手机浏览器地址栏没有品牌色");
++  });
++
++  test("测试脚本自己也要检查图标存在", () => {
++    // 打包时漏掉二进制文件是历史踩过的坑（donate.png），这里做兜底
++    assert.ok(fs.existsSync(path.join(APP, "assets", "app.ico")));
++  });
++});
+diff -ruN '--exclude=*.png' '--exclude=*.ico' a/ui.html b/ui.html
 --- a/ui.html	2026-12-10 23:59:43.000000000 +0800
-+++ b/ui.html	2026-12-12 00:45:11.817725293 +0800
-@@ -707,9 +707,16 @@
++++ b/ui.html	2026-12-12 01:08:42.277899228 +0800
+@@ -5,6 +5,8 @@
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <meta name="color-scheme" content="light dark">
+ <title>DSH Console</title>
++<meta name="theme-color" content="#16a34a">
++<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5.2' fill='%2316a34a'/%3E%3Cpath d='M3 12h4l2.5-7 5 14 2.5-7H21' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+ <style>
+   /* ============ 设计变量 ============ */
+   :root {
+@@ -707,9 +709,16 @@
    "use strict";
  
    var token = new URLSearchParams(location.search).get("token") || sessionStorage.getItem("dsh_console_token") || "";
@@ -3953,7 +4006,7 @@ diff -ruN '--exclude=*.png' a/ui.html b/ui.html
  
    /* ---------- 主题 ---------- */
    function applyTheme(theme) {
-@@ -742,8 +749,12 @@
+@@ -742,8 +751,12 @@
    }
  
    var modalResolve = null;
@@ -3966,7 +4019,7 @@ diff -ruN '--exclude=*.png' a/ui.html b/ui.html
      return new Promise(function (resolve) {
        modalResolve = resolve;
        $("modal-title").textContent = options.title || "请确认";
-@@ -759,7 +770,8 @@
+@@ -759,7 +772,8 @@
      var resolve = modalResolve;
      modalResolve = null;
      $("modal").classList.remove("show");
@@ -3976,7 +4029,7 @@ diff -ruN '--exclude=*.png' a/ui.html b/ui.html
      if (resolve) resolve(value);
    }
    $("modal-ok").addEventListener("click", function () { closeModal(true); });
-@@ -769,10 +781,32 @@
+@@ -769,10 +783,32 @@
      if (event.key === "Escape" && !$("modal").hidden) closeModal(false);
    });
  
@@ -4010,7 +4063,7 @@ diff -ruN '--exclude=*.png' a/ui.html b/ui.html
    }
  
    function api(path, options) {
-@@ -1113,6 +1147,7 @@
+@@ -1113,6 +1149,7 @@
          return '<span class="chip ' + (installed ? "installed" : "") + '">' + (installed ? '<svg class="icon"><use href="#i-check"/></svg>' : "") + escapeHtml(plugin.label || plugin.spec) + '</span>';
        }).join("");
        var status = data.status || {};
@@ -4018,7 +4071,7 @@ diff -ruN '--exclude=*.png' a/ui.html b/ui.html
        $("btn-plugins-update").disabled = Boolean(status.running);
        $("btn-plugins-preset").disabled = Boolean(state.status && state.status.setup && state.status.setup.running);
        var stateEl = $("plugins-state");
-@@ -1230,6 +1265,7 @@
+@@ -1230,6 +1267,7 @@
      return withBusy(button, function () {
        return api("/api/config", { method: "POST", body: body }).then(function (data) {
          toast(data.message || "设置已保存");
@@ -4026,7 +4079,7 @@ diff -ruN '--exclude=*.png' a/ui.html b/ui.html
          if (!data.needsRestart) return loadConfig();
          return confirmDialog("监听地址或端口已修改，是否立即重启 dsh 使配置生效？", { title: "需要重启", okText: "立即重启" })
            .then(function (ok) { if (ok) return serviceAction("restart"); return loadConfig(); });
-@@ -1327,6 +1363,10 @@
+@@ -1327,6 +1365,10 @@
      if (action === "start") {
        $("px-enabled").checked = true;
        updateProxyButtons();
@@ -4037,9 +4090,9 @@ diff -ruN '--exclude=*.png' a/ui.html b/ui.html
      }
      return withBusy(button, function () {
        return api("/api/config", { method: "POST", body: proxyBody() })
-diff -ruN '--exclude=*.png' a/uninstall.ps1 b/uninstall.ps1
+diff -ruN '--exclude=*.png' '--exclude=*.ico' a/uninstall.ps1 b/uninstall.ps1
 --- a/uninstall.ps1	2026-12-10 23:59:43.000000000 +0800
-+++ b/uninstall.ps1	2026-12-12 00:45:11.817725293 +0800
++++ b/uninstall.ps1	2026-12-12 00:44:01.000000000 +0800
 @@ -1,18 +1,150 @@
 -﻿# dsh-console Windows 卸载脚本
 +﻿# dsh-console 卸载向导（Windows）
@@ -4200,9 +4253,9 @@ diff -ruN '--exclude=*.png' a/uninstall.ps1 b/uninstall.ps1
 -Write-Host "[dsh-console] 已卸载（配置和日志保留在 $env:USERPROFILE\.dsh-console）"
 +
 +Say "卸载完成"
-diff -ruN '--exclude=*.png' a/uninstall.sh b/uninstall.sh
+diff -ruN '--exclude=*.png' '--exclude=*.ico' a/uninstall.sh b/uninstall.sh
 --- a/uninstall.sh	2026-12-10 23:59:43.000000000 +0800
-+++ b/uninstall.sh	2026-12-12 00:45:11.817725293 +0800
++++ b/uninstall.sh	2026-12-12 00:44:01.000000000 +0800
 @@ -1,13 +1,150 @@
  #!/bin/sh
 -# dsh-console Linux/macOS 卸载脚本

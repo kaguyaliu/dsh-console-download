@@ -13,6 +13,7 @@ Unicode true
 !include "StrFunc.nsh"
 
 ${StrStr}
+${StrRep}
 
 !ifndef APPVER
   !define APPVER "0.0.0"
@@ -33,11 +34,12 @@ ${StrStr}
 Name "${APPNAME} ${APPVER}"
 OutFile "${OUTFILE}"
 InstallDir "$LOCALAPPDATA\dsh-console"
-InstallDirRegKey HKCU "${REG_APP}" "InstallDir"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 ShowInstDetails show
 ShowUninstDetails show
+Icon "${__FILEDIR__}app.ico"
+UninstallIcon "${__FILEDIR__}app.ico"
 
 Var OptInstallDsh
 Var OptDesktop
@@ -54,8 +56,13 @@ Var ArgNoStart
 Var Installed
 
 !define MUI_ABORTWARNING
+; 窗口左上角、欢迎页与卸载页的图标
+!define MUI_ICON "${__FILEDIR__}app.ico"
+!define MUI_UNICON "${__FILEDIR__}app.ico"
 !define MUI_WELCOMEPAGE_TITLE "安装 ${APPNAME} ${APPVER}"
 !define MUI_WELCOMEPAGE_TEXT "这是 DeepSeek Harness 的浏览器控制台。$\r$\n$\r$\n装好之后，在浏览器里管理 dsh 的启停、插件、反向代理和日志。$\r$\n$\r$\n不需要管理员权限，装在当前用户目录下。$\r$\n$\r$\n点「下一步」继续。"
+!define MUI_FINISHPAGE_TITLE "${APPNAME} 已经装好"
+!define MUI_FINISHPAGE_TEXT "桌面和开始菜单里都有入口，双击就打开控制台。$\r$\n$\r$\n以后要卸载：开始菜单 → DSH Console → 卸载 DSH Console，或者「设置 → 应用」。"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
@@ -76,6 +83,10 @@ Function .onInit
   ${GetOptions} $R0 "-dir" $ArgDir
   ${IfNot} ${Errors}
     ${If} $ArgDir != ""
+      ; 允许 -dir "C:\some dir" 这种写法：先剥掉引号。
+      ; GetOptions 遇到空格就停，路径带空格请用 NSIS 的 /D=C:\some dir
+      ${StrRep} $ArgDir $ArgDir '"' ""
+      ${StrRep} $ArgDir $ArgDir "'" ""
       StrCpy $INSTDIR $ArgDir
     ${EndIf}
   ${EndIf}
@@ -93,6 +104,22 @@ Function .onInit
   ${EndIf}
   StrCpy $UnKeepDsh "0"
   StrCpy $UnPurge "0"
+
+  ; 已装过就沿用上次的目录（命令行明确给了 -dir 时以命令行为准）
+  ReadRegStr $R2 HKCU "${REG_APP}" "InstallDir"
+  ${If} $R2 != ""
+  ${AndIf} $ArgDir == ""
+    StrCpy $INSTDIR $R2
+  ${EndIf}
+
+  ; 已有安装就提示是升级，别让用户以为是重装
+  ReadRegStr $R3 HKCU "${UNINST_KEY}" "DisplayVersion"
+  ${If} $R3 != ""
+  ${AndIf} $R3 != "${APPVER}"
+    MessageBox MB_YESNO|MB_ICONQUESTION "检测到已安装 ${APPNAME} $R3。$\r$\n$\r$\n将升级到 ${APPVER}，原来的配置、插件和会话都保留。$\r$\n安装目录：$INSTDIR$\r$\n$\r$\n现在升级吗？" /SD IDYES IDYES .upgrade_ok
+    Abort
+    .upgrade_ok:
+  ${EndIf}
 FunctionEnd
 
 Function OptionsPage
@@ -158,12 +185,12 @@ Section "主程序" SEC_MAIN
   ${EndIf}
 
   ${If} $OptDesktop == "1"
-    CreateShortCut "$DESKTOP\DSH Console.lnk" "$INSTDIR\dsh-console.cmd" "serve" "$INSTDIR\dsh-console.js" 0
+    CreateShortCut "$DESKTOP\DSH Console.lnk" "$INSTDIR\dsh-console.cmd" "serve" "$INSTDIR\assets\app.ico" 0
     DetailPrint "已创建桌面快捷方式"
   ${EndIf}
   CreateDirectory "$SMPROGRAMS\DSH Console"
-  CreateShortCut "$SMPROGRAMS\DSH Console\DSH Console.lnk" "$INSTDIR\dsh-console.cmd" "serve" "$INSTDIR\dsh-console.js" 0
-  CreateShortCut "$SMPROGRAMS\DSH Console\卸载 DSH Console.lnk" "$INSTDIR\uninst.exe"
+  CreateShortCut "$SMPROGRAMS\DSH Console\DSH Console.lnk" "$INSTDIR\dsh-console.cmd" "serve" "$INSTDIR\assets\app.ico" 0
+  CreateShortCut "$SMPROGRAMS\DSH Console\卸载 DSH Console.lnk" "$INSTDIR\uninst.exe" "" "$INSTDIR\assets\app.ico" 0
 
   WriteUninstaller "$INSTDIR\uninst.exe"
 
@@ -173,7 +200,7 @@ Section "主程序" SEC_MAIN
   WriteRegStr HKCU "${UNINST_KEY}" "Publisher" "${PUBLISHER}"
   WriteRegStr HKCU "${UNINST_KEY}" "URLInfoAbout" "${APPURL}"
   WriteRegStr HKCU "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\uninst.exe"
+  WriteRegStr HKCU "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\assets\app.ico,0"
   WriteRegStr HKCU "${UNINST_KEY}" "UninstallString" '"$INSTDIR\uninst.exe"'
   WriteRegStr HKCU "${UNINST_KEY}" "QuietUninstallString" '"$INSTDIR\uninst.exe" /S'
   WriteRegDWORD HKCU "${UNINST_KEY}" "NoModify" 1

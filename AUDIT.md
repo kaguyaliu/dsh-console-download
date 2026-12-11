@@ -986,3 +986,43 @@ NSIS 的代价是界面是经典样式（不是网页那种现代感），但换
 - `SHA256SUMS` 29 行，签名与 `verify` 通过。
 - 安装器源码：`installer/nsis/setup.nsi` + `installer/build-installer.sh`；Go 版源码从仓库移除（1.7.3/1.7.4 的 Release 里仍可下载那个产物）。
 - 参数兼容：`/S`、`/D=路径`、`-dir <目录>`、`-no-start`。
+
+## 二十六、安装器收尾：图标、升级提示、路径解析（2026-12-12，产出 1.7.6）
+
+### 26.1 起因
+
+1.7.5 只做到"能装、能卸、有界面"，还缺一个正经软件该有的样子：窗口图标是系统默认的、快捷方式图标指向 `dsh-console.js`（Windows 显示成脚本图标或空白）、「设置 → 应用」里那条目没有图标。另外装过旧版的人再双击安装器，无法从界面判断这是升级还是重装。
+
+### 26.2 图标
+
+照 `ui.html` 的品牌标记画：`--brand: #16a34a` 的渐变（`#22c55e → #15803d`）圆角方块 + 白色折线，折线路径直接抄 SVG 的 `M3 12h4l2.5-7 5 14 2.5-7H21`（viewBox 24×24），线宽也用 `stroke-width` 的 2.2。生成脚本 `installer/nsis/make-icon.py`，入库，改颜色重跑即可。
+
+踩到的坑：
+
+- **PIL 的 `save(format="ICO")` 不能用**。它在 128/256 这类尺寸上写 PNG 压缩条目，NSIS 的图标加载器只认经典 BMP 条目，编译直接报 `Error while loading icon from "nsis/app.ico": can't open file`——错误信息完全没提格式，像是路径问题。改成手工拼 ICO：`BITMAPINFOHEADER` + BGRA 倒序像素 + 1bpp AND 掩码，全 32 位 BMP。
+- **尺寸取舍**。一开始做到 256，ICO 372 KB，exe 从 1.33 MB 涨到 1.75 MB。去掉 256、留 128/64/48/32/24/16 后 102 KB，exe 1.43 MB。128 在高 DPI 大图标视图会略糊，换 130 KB 的下载量，划算。
+
+### 26.3 升级识别
+
+`.onInit` 读 `HKCU\...\Uninstall\DSHConsole\DisplayVersion`，与 `APPVER` 不同就 `MessageBox MB_YESNO` 提示"检测到已安装 1.7.x，将升级到 1.7.6，配置、插件和会话都保留"，并预填上次的 `InstallDir`。选「否」`Abort`，一个文件都不动。
+
+顺手去掉了 `InstallDirRegKey`：它和 `-dir` 参数是两套目录来源，先后顺序在 NSIS 内部不明确，一旦打架就是"参数被静默忽略"。现在只有一条链路：命令行 `-dir` → 注册表记录 → `$LOCALAPPDATA\dsh-console`。
+
+### 26.4 两个编译期错误
+
+1. **`MessageBox` 不接受输出变量**。写成 `MessageBox ... /SD IDYES $R4` 直接报用法错误——它只有 `/SD <返回值>` 和 `return_check label` 两种形态，没有"结果写进变量"。改成 `/SD IDYES IDYES .upgrade_ok` + 失败 `Abort`。
+2. **`${__FILEDIR__}` 是相对路径**。`build-installer.sh` 里传 `nsis/setup.nsi`，宏展开成 `nsis/`，`Icon "${__FILEDIR__}app.ico"` 就变成 `nsis/app.ico`，而 makensis 的图标加载走的是另一套文件打开逻辑，报 `can't open file`。构建脚本改成传绝对路径 `"$(pwd)/nsis/setup.nsi"`。
+
+### 26.5 其它
+
+- `-dir "C:\某个 目录"`：先 `StrRep` 剥掉单双引号。`GetOptions` 遇空格就截断，**带空格路径只能走 `/D=路径`**（NSIS 规定放最后），文档里写明。
+- 完成页文案改掉：入口在哪、以后怎么卸载。
+- `ui.html` 加内联 SVG favicon 与 `theme-color #16a34a`，浏览器标签和手机地址栏终于是品牌绿。
+- 仓库 README 修一处自相矛盾：安装章节开头还写着"没有图形安装向导——旧版 setup.exe 已停用"，而下面表格就在讲图形向导。
+
+### 26.6 验证
+
+- 测试 90 → 93：ICO 魔数/尺寸数 ≥ 6、`ui.html` 必须有 `rel="icon"` 与 `theme-color`、`assets/app.ico` 必须存在（防再漏二进制，`donate.png` 那次就是这么丢的）。
+- `makensis` 通过；`objdump -p` → `Subsystem = Windows GUI`。
+- `7z x` 解出 28 个文件，`diff -r` 与 `dist` 逐字节一致（另有 4 个 `$PLUGINSDIR` 运行时插件：`modern-wizard.bmp`、`nsDialogs.dll`、`System.dll`、`nsExec.dll`）。
+- 1.7.6：tar 1238551 B / zip 1245235 B / **setup.exe 1429883 B**；`SHA256SUMS` 32 行，签名与 `verify` 通过。
