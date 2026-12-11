@@ -1,6 +1,6 @@
 diff -ruN '--exclude=*.png' a/bootstrap.ps1 b/bootstrap.ps1
 --- a/bootstrap.ps1	2026-12-10 23:59:43.000000000 +0800
-+++ b/bootstrap.ps1	2026-12-11 13:25:28.057412141 +0800
++++ b/bootstrap.ps1	2026-12-11 23:26:23.864779444 +0800
 @@ -4,6 +4,11 @@
  )
  
@@ -25,9 +25,20 @@ diff -ruN '--exclude=*.png' a/bootstrap.ps1 b/bootstrap.ps1
      }
  
      if (Test-Path $Dest) { Remove-Item $Dest -Recurse -Force }
+@@ -94,7 +102,9 @@
+     if ($Config) {
+         Start-Process "http://127.0.0.1:$($Config.consolePort)/?token=$($Config.token)"
+     } else {
+-        Write-Warning "[bootstrap] 控制台配置尚未生成，请稍后运行 dsh-console serve"
++        Write-Warning "[bootstrap] 控制台没在 20 秒内写出配置，可能启动失败。"
++        Write-Warning "  日志: $env:USERPROFILE\.dsh-console\serve.log"
++        Write-Warning "  排查后手动运行: dsh-console serve"
+     }
+ }
+ 
 diff -ruN '--exclude=*.png' a/bootstrap.sh b/bootstrap.sh
 --- a/bootstrap.sh	2026-12-10 23:59:43.000000000 +0800
-+++ b/bootstrap.sh	2026-12-11 13:25:28.055412147 +0800
++++ b/bootstrap.sh	2026-12-11 23:26:23.863779448 +0800
 @@ -37,21 +37,63 @@
      aarch64|arm64) NODE_ARCH="arm64" ;;
      *) fail "不支持的 CPU 架构: $ARCH" ;;
@@ -99,11 +110,81 @@ diff -ruN '--exclude=*.png' a/bootstrap.sh b/bootstrap.sh
    fi
    NODE_BIN="$NODE_DIR/bin"
    say "已准备 Node.js $NODE_VERSION"
+@@ -81,14 +123,41 @@
+ 
+ if [ "$NO_START" -eq 0 ]; then
+   say "启动控制台..."
+-  "$BIN_DIR/dsh-console" serve > "$HOME/.dsh-console/serve.log" 2>&1 &
+-  sleep 1
+-  CONFIG="${DSH_CONSOLE_HOME:-$HOME/.dsh-console}/config.json"
+-  URL=$(awk -F'"' '/"token"/ {print "http://127.0.0.1:3088/?token=" $4}' "$CONFIG" 2>/dev/null || true)
+-  [ -n "$URL" ] || URL="http://127.0.0.1:3088/"
++  DATA_DIR="${DSH_CONSOLE_HOME:-$HOME/.dsh-console}"
++  mkdir -p "$DATA_DIR"
++  LOG="$DATA_DIR/serve.log"
++  "$BIN_DIR/dsh-console" serve > "$LOG" 2>&1 &
++  SERVE_PID=$!
++  CONFIG="$DATA_DIR/config.json"
++  # 端口和 token 都从配置里读：控制台端口可能被用户改过，写死 3088 会打印一个打不开的地址。
++  # 首次启动要几秒才写盘，所以等到写出来为止（最多 20 秒）。
++  URL=""
++  i=0
++  while [ "$i" -lt 40 ]; do
++    TOKEN=$(awk -F'"' '/"token"/ {print $4; exit}' "$CONFIG" 2>/dev/null || true)
++    PORT=$(awk -F'[:,]' '/"consolePort"/ {gsub(/ /, "", $2); print $2; exit}' "$CONFIG" 2>/dev/null || true)
++    if [ -n "$TOKEN" ] && [ -n "$PORT" ]; then
++      URL="http://127.0.0.1:$PORT/?token=$TOKEN"
++      break
++    fi
++    # 进程已经退出就别再等了，下面直接报错
++    if [ "$i" -ge 4 ] && ! kill -0 "$SERVE_PID" 2>/dev/null; then break; fi
++    sleep 0.5
++    i=$((i + 1))
++  done
++  if [ -z "$URL" ]; then
++    URL=$(grep -o 'http://[^ ]*token=[A-Za-z0-9_-]*' "$LOG" 2>/dev/null | head -1 || true)
++  fi
++  if [ -z "$URL" ]; then
++    say "控制台没有启动成功，装好了但这次没起来。日志最后几行："
++    tail -n 8 "$LOG" 2>/dev/null || true
++    say "排查后手动运行: dsh-console serve"
++    exit 1
++  fi
+   say "控制台地址: $URL"
+-  if command -v xdg-open >/dev/null 2>&1; then xdg-open "$URL" >/dev/null 2>&1 || true
+-  elif command -v open >/dev/null 2>&1; then open "$URL" >/dev/null 2>&1 || true
++  # 后台打开：没有图形界面 / 没有默认浏览器时，xdg-open 会一直挂在那里不返回
++  if command -v xdg-open >/dev/null 2>&1; then (xdg-open "$URL" >/dev/null 2>&1 || true) &
++  elif command -v open >/dev/null 2>&1; then (open "$URL" >/dev/null 2>&1 || true) &
+   fi
+ else
+   say "未启动控制台（--no-start），可稍后运行: dsh-console"
 diff -ruN '--exclude=*.png' a/CHANGELOG.md b/CHANGELOG.md
 --- a/CHANGELOG.md	1970-01-01 07:30:00.000000000 +0730
-+++ b/CHANGELOG.md	2026-12-11 13:25:28.055412147 +0800
-@@ -0,0 +1,238 @@
++++ b/CHANGELOG.md	2026-12-11 23:26:23.862779451 +0800
+@@ -0,0 +1,259 @@
 +# 更新日志
++
++## 1.7.2
++
++问"安装向导呢"的时候发现：没有向导了。1.6.4 停掉 setup.exe 之后，安装只剩"解压 + 敲命令"这一条路，对不熟终端的人来说等于没有入口。这一版把双击入口补回来，顺手修了引导脚本最后一步。
++
++### 新增
++
++- **Windows：`setup.cmd`**。双击就跑完整安装流程，结束后停住等你看结果（success 或失败原因），不会一闪而过。
++- **macOS：`install.command`**。双击在「终端」里执行同样的流程，同样停住等确认。
++  Gatekeeper 拦首次运行是正常的，右键「打开」或 `chmod +x` 一次即可，README 写了。
++
++### 修复
++
++- **引导脚本最后打印的地址可能是错的**。`bootstrap.sh` 把端口写死成 3088：用户改过控制台端口（比如 3192），装完打印的地址点开是 404，人以为装坏了。现在从 `config.json` 读实际端口与 token，最多等 20 秒；读不到再从启动日志里抓。
++- **控制台起不来时照样打印一个假地址**。端口被占用、Node 版本不对，脚本都说"控制台地址: http://127.0.0.1:3088/"，点开是白的。现在检测到进程退出就打印日志最后几行并退出码 1。
++- **`xdg-open` 挂住会让整个安装不结束**。没有图形界面或没有默认浏览器时，它会一直等下去，脚本卡在那句 `完成。` 之前。
++- **自定义 `DSH_CONSOLE_HOME` 时日志写到了错的目录**。原来固定写 `~/.dsh-console/serve.log`，那个目录不存在就直接重定向失败。
++
++### 测试
++
++用例 84 → 87：`setup.cmd` 必须调用同目录的 `bootstrap.ps1` 且带 `cd /d "%~dp0"`、`install.command` 必须是 LF 且带 shebang、`bootstrap.sh` 不许再出现写死的 3088。
 +
 +## 1.7.1
 +
@@ -343,13 +424,13 @@ diff -ruN '--exclude=*.png' a/CHANGELOG.md b/CHANGELOG.md
 +- 一键配置增加环境自检、可选跳过推荐插件、失败自动重试、profile 备份
 diff -ruN '--exclude=*.png' a/dsh-console.js b/dsh-console.js
 --- a/dsh-console.js	2026-12-10 23:59:43.000000000 +0800
-+++ b/dsh-console.js	2026-12-11 13:25:28.053412153 +0800
++++ b/dsh-console.js	2026-12-11 23:26:23.864779444 +0800
 @@ -19,9 +19,10 @@
  const crypto = require("crypto");
  const { spawn, spawnSync } = require("child_process");
  
 -const VERSION = "1.6.3";
-+const VERSION = "1.7.1";
++const VERSION = "1.7.2";
  const PNPM_VERSION = "9.15.9";
  const IS_WIN = process.platform === "win32";
 +const IS_MAC = process.platform === "darwin";
@@ -2167,9 +2248,30 @@ diff -ruN '--exclude=*.png' a/dsh-console.js b/dsh-console.js
    CONFIG_FILE,
    LOG_FILE,
    HOME,
+diff -ruN '--exclude=*.png' a/install.command b/install.command
+--- a/install.command	1970-01-01 07:30:00.000000000 +0730
++++ b/install.command	2026-12-11 23:26:23.864779444 +0800
+@@ -0,0 +1,17 @@
++#!/bin/sh
++# macOS 双击入口：Finder 里双击本文件会在「终端」中跑一遍 bootstrap.sh。
++cd "$(dirname "$0")" || exit 1
++printf 'DSH Console 安装（macOS）\n'
++printf '装到 ~/.local/share/dsh-console，需要联网，几分钟。\n\n'
++printf '按回车开始，Command+W 关窗口可取消...'
++read -r _ || true
++sh ./bootstrap.sh
++CODE=$?
++printf '\n'
++if [ "$CODE" -ne 0 ]; then
++  printf '安装没有成功（退出码 %s）。往上翻可以看到原因。\n' "$CODE"
++else
++  printf '装好了。控制台页面应该已经在浏览器里打开；以后从「启动台/终端」运行 dsh-console。\n'
++fi
++printf '按回车关闭窗口。'
++read -r _ || true
 diff -ruN '--exclude=*.png' a/install.ps1 b/install.ps1
 --- a/install.ps1	2026-12-10 23:59:43.000000000 +0800
-+++ b/install.ps1	2026-12-11 13:25:28.054412150 +0800
++++ b/install.ps1	2026-12-11 23:26:23.863779448 +0800
 @@ -18,19 +18,19 @@
  
  Write-Host "[dsh-console] 安装到 $Target"
@@ -2208,7 +2310,7 @@ diff -ruN '--exclude=*.png' a/install.ps1 b/install.ps1
  Write-Host "  3) 打开终端里打印的带 token 地址"
 diff -ruN '--exclude=*.png' a/install.sh b/install.sh
 --- a/install.sh	2026-12-10 23:59:43.000000000 +0800
-+++ b/install.sh	2026-12-11 13:25:28.055412147 +0800
++++ b/install.sh	2026-12-11 23:26:23.862779451 +0800
 @@ -21,13 +21,25 @@
  
  say "安装到 $PREFIX"
@@ -2252,12 +2354,12 @@ diff -ruN '--exclude=*.png' a/install.sh b/install.sh
  say "  3) 打开终端里打印的带 token 地址"
 diff -ruN '--exclude=*.png' a/package.json b/package.json
 --- a/package.json	2026-12-10 23:59:43.000000000 +0800
-+++ b/package.json	2026-12-11 13:25:28.055412147 +0800
++++ b/package.json	2026-12-11 23:26:23.862779451 +0800
 @@ -1,6 +1,6 @@
  {
    "name": "dsh-console",
 -  "version": "1.6.3",
-+  "version": "1.7.1",
++  "version": "1.7.2",
    "description": "Standalone cross-platform console for DeepSeek Harness Web (Windows / Linux / macOS, Node.js only)",
    "bin": {
      "dsh-console": "./dsh-console.js"
@@ -2273,7 +2375,7 @@ diff -ruN '--exclude=*.png' a/package.json b/package.json
      "node": ">=18"
 diff -ruN '--exclude=*.png' a/presets/plugins.json b/presets/plugins.json
 --- a/presets/plugins.json	2026-12-10 23:59:43.000000000 +0800
-+++ b/presets/plugins.json	2026-12-11 13:25:28.055412147 +0800
++++ b/presets/plugins.json	2026-12-11 23:26:23.862779451 +0800
 @@ -7,24 +7,29 @@
        "label": "SkillHub 技能市场"
      },
@@ -2316,8 +2418,8 @@ diff -ruN '--exclude=*.png' a/presets/plugins.json b/presets/plugins.json
        "spec": "@ebony-vinyl/dsh-our-free-model@3.0.1",
 diff -ruN '--exclude=*.png' a/README.md b/README.md
 --- a/README.md	2026-12-10 23:59:43.000000000 +0800
-+++ b/README.md	2026-12-11 13:25:28.055412147 +0800
-@@ -8,7 +8,7 @@
++++ b/README.md	2026-12-11 23:26:23.863779448 +0800
+@@ -8,33 +8,45 @@
  ## 环境要求
  
  - Node.js 24.9+（dsh 0.2.2 的 `engines` 要求；仅使用旧版 dsh 时 18+ 可运行控制台）
@@ -2326,18 +2428,47 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  - Windows 10/11、主流 Linux 发行版、macOS
  
  ## 快速开始
-@@ -20,8 +20,8 @@
- sh bootstrap.sh
- ```
+ 
+-### Linux / macOS（推荐）
++解压后按系统选一种方式。**没有图形安装向导**（旧版那个 setup.exe 早已停用），装法就是这几条命令，包里的双击入口省掉了敲命令这一步。
+ 
+-```bash
+-# 解压发行包后
+-sh bootstrap.sh
+-```
++### Windows
  
 -`bootstrap.sh` 会自动：缺少 Node.js 时下载便携版 → 安装 dsh-console → 安装 DSH / pnpm / 推荐插件 → 启动控制台并尝试打开浏览器。
 -只想安装不启动时加 `--no-start`。
++双击解压目录里的 **`setup.cmd`**。它会自动完成：缺 Node.js 就下载便携版（强制校验 SHA256）→ 安装 dsh-console → 安装 DSH / pnpm / 推荐插件 → 启动控制台并打开浏览器。
+ 
+-### Windows（推荐）
++不想双击，就在 PowerShell 里跑：
+ 
+ ```powershell
+-# 解压发行包后，在 PowerShell 中
+ powershell -ExecutionPolicy Bypass -File .\bootstrap.ps1
+ ```
+ 
+-`bootstrap.ps1` 会自动完成同样的流程（缺少 Node 时下载便携版），并提供 `-NoStart` 参数。
++### macOS
++
++双击解压目录里的 **`install.command`**。它会打开「终端」并把同样的流程跑一遍。
++
++如果提示「无法打开，因为无法验证开发者」，右键点它选「打开」，或在终端里执行一次：
++
++```bash
++chmod +x install.command bootstrap.sh
++```
++
++### Linux
++
++```bash
++sh bootstrap.sh
++```
++
 +`bootstrap.sh` 会自动：缺少 Node.js 时下载便携版（强制校验 SHA256）→ 安装 dsh-console →
 +安装 DSH / pnpm / 推荐插件 → 启动控制台并尝试打开浏览器。只想安装不启动时加 `--no-start`。
- 
- ### Windows（推荐）
- 
-@@ -34,7 +34,7 @@
  
  ### 手动安装
  
@@ -2346,7 +2477,7 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  Windows：`powershell -ExecutionPolicy Bypass -File .\install.ps1`，新开终端运行 `dsh-console`。
  
  控制台启动后会打印类似地址：
-@@ -43,7 +43,7 @@
+@@ -43,7 +55,7 @@
  http://127.0.0.1:3088/?token=xxxxxxxx
  ```
  
@@ -2355,7 +2486,7 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  
  ## 界面预览
  
-@@ -51,35 +51,11 @@
+@@ -51,35 +63,11 @@
  
  ![插件页](docs/screenshots/plugins.png)
  
@@ -2363,8 +2494,7 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
 +深色模式与移动端同样支持：
  
 -## 1.6.0 更新与向导
-+![深色模式](docs/screenshots/dark.png)
- 
+-
 -- 自动更新策略可选：强制自动 / 提示后更新
 -- 设置页支持检查更新、立即更新、回滚上一版本
 -- 更新前完整备份（程序、presets、assets、配置）
@@ -2380,7 +2510,8 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
 -- 安装器与启动快捷方式不再写死 Node 绝对路径
 -
 -## 自动更新
--
++![深色模式](docs/screenshots/dark.png)
+ 
 -控制台启动后会自动检查公开发行仓库的最新 Release，发现新版本时强制下载、校验、替换并重启，无需手动确认。更新源仅指向公开下载仓库，不包含源代码仓库。调试时可用 `DSH_CONSOLE_DISABLE_UPDATE=1` 临时关闭。
 -
 -## 发行版下载
@@ -2394,7 +2525,7 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  
  ## 功能
  
-@@ -99,25 +75,54 @@
+@@ -99,25 +87,54 @@
  - **新手一键配置**：自动安装 dsh、pnpm 和预置插件（作者自用插件集合）
  - **开机自启**：
    - Linux：systemd 用户服务 `dsh-console.service`
@@ -2421,8 +2552,8 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
 +                                 # 卸载控制台（默认连 @deepseek-ai/dsh 一起卸）
 +dsh-console config               # 打印配置文件路径
 +dsh-console version
- ```
- 
++```
++
 +## 卸载
 +
 +装完之后程序目录里就有卸载脚本，三种入口等价：
@@ -2435,8 +2566,8 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
 +
 +sh ~/.local/share/dsh-console/uninstall.sh                        # Linux / macOS
 +powershell -File "$env:LOCALAPPDATA\dsh-console\uninstall.ps1"    # Windows
-+```
-+
+ ```
+ 
 +卸载会做的事：停掉开机自启（systemd / launchd / 启动文件夹）、停掉正在跑的控制台和 dsh 进程、
 +`npm uninstall -g @deepseek-ai/dsh`（npm 卸不掉时按真实安装目录直接删，连软链和 `dsh` 命令一起清）、
 +删命令行入口和桌面项、删程序目录。配置、日志、会话数据默认**保留**，要一起删加 `--purge`。
@@ -2452,7 +2583,7 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  
  ## 新手一键配置（含推荐插件）
  
-@@ -128,13 +133,7 @@
+@@ -128,13 +145,7 @@
  3. 初始化 DSH Web profile
  4. 安装 `presets/plugins.json` 中的推荐插件（SkillHub、Better Sidebar、Budget、Context、Whale Girl、Popout Sidebar、Our Free Model）
  
@@ -2467,7 +2598,7 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  `dsh-brain3d`、`dsh-persistent-self` 是个人本地模块，不属于通用推荐集合，未包含。
  
  ## 反向代理说明
-@@ -148,18 +147,33 @@
+@@ -148,18 +159,33 @@
  > 如果 dsh 是外部进程（例如 systemd）托管的，控制台不会改动它，请自行在启动命令里加
  > `--trusted-host`。
  
@@ -2506,7 +2637,7 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  
  ## 与宝塔插件的关系
  
-@@ -169,9 +183,11 @@
+@@ -169,9 +195,11 @@
  ## 测试
  
  ```bash
@@ -2519,10 +2650,43 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  ## 作者
  
  - 辉夜
+diff -ruN '--exclude=*.png' a/setup.cmd b/setup.cmd
+--- a/setup.cmd	1970-01-01 07:30:00.000000000 +0730
++++ b/setup.cmd	2026-12-11 23:26:23.861779455 +0800
+@@ -0,0 +1,29 @@
++@echo off
++chcp 65001 >nul
++setlocal
++cd /d "%~dp0"
++echo ==================================================
++echo   DSH Console - Windows installer
++echo ==================================================
++echo.
++echo   Installs to: %LOCALAPPDATA%\dsh-console
++echo   Also sets up DeepSeek Harness, pnpm and plugins.
++echo   Needs internet access. Takes a few minutes.
++echo.
++echo   Close this window to cancel, or press any key.
++echo.
++pause >nul
++powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0bootstrap.ps1"
++set "CODE=%ERRORLEVEL%"
++echo.
++if not "%CODE%"=="0" (
++  echo [setup] FAILED - exit code %CODE%
++  echo [setup] Scroll up for the reason. Common causes:
++  echo [setup]   - no internet / proxy blocking nodejs.org
++  echo [setup]   - antivirus blocking the downloaded node.exe
++) else (
++  echo [setup] Done. The console page should be open in your browser.
++  echo [setup] Later, start it from the desktop shortcut "DSH Console".
++)
++echo.
++pause
 diff -ruN '--exclude=*.png' a/test/console.test.js b/test/console.test.js
 --- a/test/console.test.js	1970-01-01 07:30:00.000000000 +0730
-+++ b/test/console.test.js	2026-12-11 13:25:28.055412147 +0800
-@@ -0,0 +1,1068 @@
++++ b/test/console.test.js	2026-12-11 23:26:23.862779451 +0800
+@@ -0,0 +1,1094 @@
 +#!/usr/bin/env node
 +/**
 + * DSH Console 测试套件。
@@ -3591,9 +3755,35 @@ diff -ruN '--exclude=*.png' a/test/console.test.js b/test/console.test.js
 +    }
 +  });
 +});
++
++describe("安装入口（双击即可）", () => {
++  const read = (name) => fs.readFileSync(path.join(APP, name), "utf8");
++
++  test("Windows 有 setup.cmd，且调用同目录的 bootstrap.ps1", () => {
++    const cmd = read("setup.cmd");
++    assert.match(cmd, /bootstrap\.ps1/);
++    // %~dp0：双击时工作目录是随机的，必须自己切回脚本所在目录
++    assert.match(cmd, /cd \/d "%~dp0"/);
++    assert.match(cmd, /pause/);
++  });
++
++  test("macOS 有可双击的 install.command，且行尾是 LF", () => {
++    const sh = read("install.command");
++    assert.match(sh, /^#!\/bin\/sh/);
++    assert.match(sh, /bootstrap\.sh/);
++    assert.ok(!sh.includes("\r\n"), "Windows 换行会让 macOS 报 bad interpreter");
++  });
++
++  test("bootstrap.sh 不再把控制台端口写死成 3088", () => {
++    const sh = read("bootstrap.sh");
++    assert.ok(!sh.includes("127.0.0.1:3088"), "端口从配置里读，用户改过也不该打印错地址");
++    assert.match(sh, /consolePort/);
++    assert.match(sh, /serve\.log/);
++  });
++});
 diff -ruN '--exclude=*.png' a/ui.html b/ui.html
 --- a/ui.html	2026-12-10 23:59:43.000000000 +0800
-+++ b/ui.html	2026-12-11 13:25:28.057412141 +0800
++++ b/ui.html	2026-12-11 23:26:23.862779451 +0800
 @@ -707,9 +707,16 @@
    "use strict";
  
@@ -3699,7 +3889,7 @@ diff -ruN '--exclude=*.png' a/ui.html b/ui.html
        return api("/api/config", { method: "POST", body: proxyBody() })
 diff -ruN '--exclude=*.png' a/uninstall.ps1 b/uninstall.ps1
 --- a/uninstall.ps1	2026-12-10 23:59:43.000000000 +0800
-+++ b/uninstall.ps1	2026-12-11 13:25:28.055412147 +0800
++++ b/uninstall.ps1	2026-12-11 23:26:23.862779451 +0800
 @@ -1,18 +1,143 @@
 -﻿# dsh-console Windows 卸载脚本
 +﻿# dsh-console 卸载向导（Windows）
@@ -3854,7 +4044,7 @@ diff -ruN '--exclude=*.png' a/uninstall.ps1 b/uninstall.ps1
 +Say "卸载完成"
 diff -ruN '--exclude=*.png' a/uninstall.sh b/uninstall.sh
 --- a/uninstall.sh	2026-12-10 23:59:43.000000000 +0800
-+++ b/uninstall.sh	2026-12-11 13:25:28.055412147 +0800
++++ b/uninstall.sh	2026-12-11 23:26:23.862779451 +0800
 @@ -1,13 +1,150 @@
  #!/bin/sh
 -# dsh-console Linux/macOS 卸载脚本

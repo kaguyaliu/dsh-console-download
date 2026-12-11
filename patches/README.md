@@ -2,9 +2,9 @@
 
 ## installer-and-console-fixes.patch
 
-从 1.6.3 发行包到 1.7.1 的全部源码改动，8 轮复查累积：涉及 13 个文件、4011 行 diff，测试从 0 个用例长到 84 个。
+从 1.6.3 发行包到 1.7.2 的全部源码改动，9 轮复查累积：涉及 15 个文件、4201 行 diff，测试从 0 个用例长到 87 个。
 
-覆盖的版本：1.6.4–1.7.1（其中 1.7.1 只改了包内 README 与 CHANGELOG）。打出来的就是 1.7.1 的完整源码树；仓库里的发行包已验证可以由此逐字节重建（图片除外，diff 不含二进制）。
+覆盖的版本：1.6.4–1.7.2（1.7.1 只改包内 README 与 CHANGELOG，1.7.2 补双击安装入口）。打出来的就是 1.7.1 的完整源码树；仓库里的发行包已验证可以由此逐字节重建（图片除外，diff 不含二进制）。
 
 应用方式：
 
@@ -14,9 +14,14 @@ cd dsh-console-1.6.3
 patch -p1 < ../patches/installer-and-console-fixes.patch
 ```
 
-涉及文件（13）：`dsh-console.js`、`ui.html`、`package.json`、`README.md`、`CHANGELOG.md`（新增）、`install.sh`、`install.ps1`、`uninstall.sh`、`uninstall.ps1`、`bootstrap.sh`、`bootstrap.ps1`、`presets/plugins.json`、`test/console.test.js`（新增）。
+涉及文件（15）：`dsh-console.js`、`ui.html`、`package.json`、`README.md`、`CHANGELOG.md`（新增）、`install.sh`、`install.ps1`、`uninstall.sh`、`uninstall.ps1`、`bootstrap.sh`、`bootstrap.ps1`、`presets/plugins.json`、`test/console.test.js`（新增）、`setup.cmd`（新增，Windows 双击入口）、`install.command`（新增，macOS 双击入口）。
 
 主要改动：
+
+**安装入口**
+- `setup.cmd`：Windows 双击跑 bootstrap.ps1，结束后停住显示结果
+- `install.command`：macOS 双击在终端跑 bootstrap.sh
+- `bootstrap.sh`：地址从 `config.json` 读实际端口与 token（不再写死 3088）、启动失败打印日志并退出 1、`xdg-open` 放后台、日志跟着 `DSH_CONSOLE_HOME` 走
 
 **更新通道**
 - 更新清单改为 Ed25519 签名 + 内置公钥，验不过就拒绝（1.6.4）
