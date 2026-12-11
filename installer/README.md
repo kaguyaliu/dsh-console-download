@@ -17,10 +17,13 @@ NSIS 的加载器只认经典 BMP 条目，会报 `can't open file`。`make-icon
 ## 构建
 
 ```bash
-# 先有 releases/dsh-console-1.7.6.tar.gz
+# 先有 releases/dsh-console-1.7.7.tar.gz
 sudo apt-get install -y nsis        # 只需一次
-cd installer && ./build-installer.sh 1.7.6
-# → releases/dsh-console-1.7.6-setup.exe
+cd installer && ./build-installer.sh 1.7.7
+# → releases/dsh-console-1.7.7-setup.exe
+
+# 只想验证能不能编译，别碰 releases/（否则清单哈希会和线上对不上）
+./build-installer.sh 1.7.7 /tmp/verify-build.exe
 
 cd .. && node tools/release.mjs sign releases/
 ```
@@ -43,6 +46,14 @@ cd .. && node tools/release.mjs sign releases/
 | `-dir 路径` | 同上，兼容旧版安装器（引号会被剥掉；路径带空格请用 `/D=`） |
 | `-no-start` | 装完不启动控制台 |
 | `uninst.exe /S` | 静默卸载 |
+
+## 快捷方式指向哪
+
+桌面与开始菜单的快捷方式不指向 `dsh-console.cmd`——那会留一个最小化黑窗口，而且浏览器不会自己打开。
+改为 `wscript.exe` + `dsh-console-launch.vbs`（无窗口）→ `launch.ps1`（探端口、按需启动、开浏览器到带 token 的地址）。
+`$SYSDIR\wscript.exe` 不存在时（组策略禁用 Windows Script Host）退回 `powershell.exe -WindowStyle Hidden -File launch.ps1`。
+
+`launch.ps1` 必须带 UTF-8 BOM，`dsh-console-launch.vbs` 必须纯 ASCII——PowerShell 5.1 和 VBScript 都按系统 ANSI 代码页读脚本，编码错了中文就是乱码。测试里有断言。
 
 ## 升级
 

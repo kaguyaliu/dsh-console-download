@@ -2,9 +2,9 @@
 
 ## installer-and-console-fixes.patch
 
-从 1.6.3 发行包到 1.7.6 的全部源码改动，13 轮复查累积：涉及 15 个文件、4412 行 diff，测试从 0 个用例长到 93 个。
+从 1.6.3 发行包到 1.7.7 的全部源码改动，14 轮复查累积：涉及 17 个文件、4692 行 diff，测试从 0 个用例长到 100 个。
 
-覆盖的版本：1.6.4–1.7.6（1.7.1 只改文档；1.7.2 补双击安装入口；1.7.3/1.7.4 恢复并完善 exe；1.7.5 换成图形安装/卸载向导；1.7.6 补图标、升级提示与路径解析）。安装器源码在 `installer/`，不属于发行包。打出来的就是 1.7.6 的完整源码树；仓库里的发行包已验证可以由此逐字节重建（图片与 `assets/app.ico` 除外，diff 不含二进制）。
+覆盖的版本：1.6.4–1.7.7（1.7.1 只改文档；1.7.2 补双击安装入口；1.7.3/1.7.4 恢复并完善 exe；1.7.5 换成图形安装/卸载向导；1.7.6 补图标、升级提示与路径解析；1.7.7 重做桌面快捷方式的启动链路）。安装器源码在 `installer/`，不属于发行包。打出来的就是 1.7.7 的完整源码树；仓库里的发行包已验证可以由此逐字节重建（图片与 `assets/app.ico` 除外，diff 不含二进制）。
 
 应用方式：
 
@@ -14,7 +14,7 @@ cd dsh-console-1.6.3
 patch -p1 < ../patches/installer-and-console-fixes.patch
 ```
 
-涉及文件（15）：`dsh-console.js`、`ui.html`、`package.json`、`README.md`、`CHANGELOG.md`（新增）、`install.sh`、`install.ps1`、`uninstall.sh`、`uninstall.ps1`、`bootstrap.sh`、`bootstrap.ps1`、`presets/plugins.json`、`test/console.test.js`（新增）、`setup.cmd`（新增，Windows 双击入口）、`install.command`（新增，macOS 双击入口）。
+涉及文件（17）：`launch.ps1`（新增，快捷方式启动器）、`dsh-console-launch.vbs`（新增，无窗口外壳）、`dsh-console.js`、`ui.html`、`package.json`、`README.md`、`CHANGELOG.md`（新增）、`install.sh`、`install.ps1`、`uninstall.sh`、`uninstall.ps1`、`bootstrap.sh`、`bootstrap.ps1`、`presets/plugins.json`、`test/console.test.js`（新增）、`setup.cmd`（新增，Windows 双击入口）、`install.command`（新增，macOS 双击入口）。
 
 主要改动：
 

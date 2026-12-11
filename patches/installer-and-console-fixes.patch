@@ -1,6 +1,6 @@
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/bootstrap.ps1 b/bootstrap.ps1
 --- a/bootstrap.ps1	2026-12-10 23:59:43.000000000 +0800
-+++ b/bootstrap.ps1	2026-12-12 00:44:01.000000000 +0800
++++ b/bootstrap.ps1	2026-12-12 01:29:13.402336149 +0800
 @@ -4,6 +4,11 @@
  )
  
@@ -53,7 +53,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/bootstrap.ps1 b/bootstrap.ps1
      $Config = $null
      for ($i = 0; $i -lt 40; $i++) {
          if (Test-Path $ConfigFile) {
-@@ -94,7 +112,9 @@
+@@ -94,18 +112,42 @@
      if ($Config) {
          Start-Process "http://127.0.0.1:$($Config.consolePort)/?token=$($Config.token)"
      } else {
@@ -64,6 +64,46 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/bootstrap.ps1 b/bootstrap.ps1
      }
  }
  
++# 快捷方式指向无窗口启动器（wscript + vbs），不是 dsh-console.cmd：
++# 直接指 cmd 会留一个最小化的黑色窗口在任务栏，浏览器也不会自己打开。
++# 以前这里没设 IconLocation，重跑一次 bootstrap 就会把安装器设的图标抹掉。
+ $Desktop = [Environment]::GetFolderPath("Desktop")
+ $ShortcutPath = Join-Path $Desktop "DSH Console.lnk"
+-$Wsh = New-Object -ComObject WScript.Shell
+-$Shortcut = $Wsh.CreateShortcut($ShortcutPath)
+-$Shortcut.TargetPath = $Console
+-$Shortcut.Arguments = "serve"
+-$Shortcut.WorkingDirectory = Split-Path -Parent $Console
+-$Shortcut.Save()
+-Write-Host "[bootstrap] 已创建桌面快捷方式: $ShortcutPath"
++$LauncherVbs = Join-Path $Prefix "dsh-console-launch.vbs"
++$Icon = Join-Path $Prefix "assets\app.ico"
++$Wscript = Join-Path $env:SystemRoot "System32\wscript.exe"
++if (-not (Test-Path $Wscript)) { $Wscript = "wscript.exe" }
++
++if ((Test-Path $LauncherVbs) -and (Test-Path $Wscript)) {
++    $Wsh = New-Object -ComObject WScript.Shell
++    $Shortcut = $Wsh.CreateShortcut($ShortcutPath)
++    $Shortcut.TargetPath = $Wscript
++    $Shortcut.Arguments = '"' + $LauncherVbs + '"'
++    $Shortcut.WorkingDirectory = $Prefix
++    if (Test-Path $Icon) { $Shortcut.IconLocation = "$Icon,0" }
++    $Shortcut.Description = "启动 DSH Console 并在浏览器中打开"
++    $Shortcut.Save()
++    Write-Host "[bootstrap] 已创建桌面快捷方式: $ShortcutPath"
++} else {
++    # 老版本包没有启动器，退回命令行入口（会留一个最小化窗口）
++    $Wsh = New-Object -ComObject WScript.Shell
++    $Shortcut = $Wsh.CreateShortcut($ShortcutPath)
++    $Shortcut.TargetPath = $Console
++    $Shortcut.Arguments = "serve"
++    $Shortcut.WorkingDirectory = Split-Path -Parent $Console
++    if (Test-Path $Icon) { $Shortcut.IconLocation = "$Icon,0" }
++    $Shortcut.Save()
++    Write-Host "[bootstrap] 已创建桌面快捷方式（旧版样式）: $ShortcutPath"
++}
+ 
+ Write-Host "[bootstrap] 完成。"
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/bootstrap.sh b/bootstrap.sh
 --- a/bootstrap.sh	2026-12-10 23:59:43.000000000 +0800
 +++ b/bootstrap.sh	2026-12-12 00:44:01.000000000 +0800
@@ -189,9 +229,25 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/bootstrap.sh b/bootstrap.sh
    say "未启动控制台（--no-start），可稍后运行: dsh-console"
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/CHANGELOG.md b/CHANGELOG.md
 --- a/CHANGELOG.md	1970-01-01 07:30:00.000000000 +0730
-+++ b/CHANGELOG.md	2026-12-12 01:09:39.865779581 +0800
-@@ -0,0 +1,346 @@
++++ b/CHANGELOG.md	2026-12-12 01:33:06.742939806 +0800
+@@ -0,0 +1,362 @@
 +# 更新日志
++
++## 1.7.7
++
++桌面快捷方式以前只是"能点"：双击后任务栏多一个最小化的黑色窗口，浏览器不会自己打开，第一次装的人基本会以为没反应。这一版把双击这一下做顺了。
++
++### 改进
++
++- **双击直接看到控制台**。快捷方式不再指向 `dsh-console.cmd`，而是 `wscript.exe` + 包里的 `dsh-console-launch.vbs`：无黑框启动 `launch.ps1`，后者先探端口——没运行就隐藏窗口起一个，等端口通了再拿配置里的 token 打开浏览器；已经在运行就只开浏览器，不会起第二个进程。
++- **出错会说话**。找不到 Node、30 秒起不来、安装目录被移走，都会弹窗说明并给出日志路径，不再静默失败。
++- **快捷方式带上描述**（鼠标悬停显示"启动 DSH Console 并在浏览器中打开"）。
++- `bootstrap.ps1` 重跑时也改用同一套启动器，并补 `IconLocation`——以前重跑一次会把安装器设的图标抹成空白。
++
++### 修复
++
++- **`uninstall.ps1` 不删桌面与开始菜单快捷方式**。图形卸载器自己会删，但 `dsh-console uninstall` 和 zip 安装这两条路径不会，删完程序目录后桌面上留一个点不开的白色图标。现在卸载时一起清。
++- `install.ps1` 的复制清单补上 `launch.ps1`、`dsh-console-launch.vbs`、`setup.cmd`——zip 解压后用 `install.ps1` 安装时，快捷方式不会指向不存在的文件。
 +
 +## 1.7.6
 +
@@ -539,13 +595,13 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/CHANGELOG.md b/CHANGELOG.md
 +- 一键配置增加环境自检、可选跳过推荐插件、失败自动重试、profile 备份
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
 --- a/dsh-console.js	2026-12-10 23:59:43.000000000 +0800
-+++ b/dsh-console.js	2026-12-12 01:08:44.531972825 +0800
++++ b/dsh-console.js	2026-12-12 01:32:40.372984937 +0800
 @@ -19,9 +19,10 @@
  const crypto = require("crypto");
  const { spawn, spawnSync } = require("child_process");
  
 -const VERSION = "1.6.3";
-+const VERSION = "1.7.6";
++const VERSION = "1.7.7";
  const PNPM_VERSION = "9.15.9";
  const IS_WIN = process.platform === "win32";
 +const IS_MAC = process.platform === "darwin";
@@ -2363,6 +2419,39 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    CONFIG_FILE,
    LOG_FILE,
    HOME,
+diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console-launch.vbs b/dsh-console-launch.vbs
+--- a/dsh-console-launch.vbs	1970-01-01 07:30:00.000000000 +0730
++++ b/dsh-console-launch.vbs	2026-12-12 01:32:18.753021645 +0800
+@@ -0,0 +1,29 @@
++' DSH Console - windowless launcher for the desktop shortcut.
++'
++' The shortcut targets wscript.exe + this file instead of dsh-console.cmd,
++' so double-clicking does not flash a black console window. The real work
++' is done by launch.ps1 next to this file.
++'
++' Keep this file pure ASCII on purpose: VBScript reads script files with the
++' system ANSI code page, so UTF-8 Chinese text here shows up as garbage.
++' User-facing Chinese messages live in launch.ps1 (which has a BOM).
++
++Option Explicit
++
++Dim shell, fso, here, launcher, cmd
++Set shell = CreateObject("WScript.Shell")
++Set fso = CreateObject("Scripting.FileSystemObject")
++
++here = fso.GetParentFolderName(WScript.ScriptFullName)
++launcher = fso.BuildPath(here, "launch.ps1")
++
++If Not fso.FileExists(launcher) Then
++    MsgBox "Cannot find:" & vbCrLf & launcher & vbCrLf & vbCrLf & _
++           "The install folder may have been moved or deleted. Please run the DSH Console installer again.", _
++           16, "DSH Console"
++    WScript.Quit 1
++End If
++
++cmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File """ & launcher & """"
++' 0 = hidden window, False = do not wait
++shell.Run cmd, 0, False
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/install.command b/install.command
 --- a/install.command	1970-01-01 07:30:00.000000000 +0730
 +++ b/install.command	2026-12-12 00:44:01.000000000 +0800
@@ -2386,7 +2475,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/install.command b/install.comman
 +read -r _ || true
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/install.ps1 b/install.ps1
 --- a/install.ps1	2026-12-10 23:59:43.000000000 +0800
-+++ b/install.ps1	2026-12-12 00:44:01.000000000 +0800
++++ b/install.ps1	2026-12-12 01:29:21.298322751 +0800
 @@ -5,7 +5,11 @@
  
  $ErrorActionPreference = "Stop"
@@ -2415,7 +2504,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/install.ps1 b/install.ps1
 +if ($SameDir) {
 +    Write-Host "[dsh-console] 已在安装目录内运行，跳过文件复制"
 +} else {
-+    foreach ($File in @("dsh-console.js", "ui.html", "package.json", "README.md", "LICENSE", "uninstall.ps1", "uninstall.sh")) {
++    foreach ($File in @("dsh-console.js", "ui.html", "package.json", "README.md", "LICENSE", "uninstall.ps1", "uninstall.sh", "launch.ps1", "dsh-console-launch.vbs", "setup.cmd")) {
 +        $Source = Join-Path $Self $File
 +        if (Test-Path $Source) {
 +            Copy-Item $Source (Join-Path $Target $File) -Force
@@ -2492,14 +2581,133 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/install.sh b/install.sh
 +say "  1) 安装 DeepSeek Harness: npm install -g @deepseek-ai/dsh@latest"
  say "  2) 启动控制台: dsh-console"
  say "  3) 打开终端里打印的带 token 地址"
+diff -ruN '--exclude=*.png' '--exclude=*.ico' a/launch.ps1 b/launch.ps1
+--- a/launch.ps1	1970-01-01 07:30:00.000000000 +0730
++++ b/launch.ps1	2026-12-12 01:32:20.967017889 +0800
+@@ -0,0 +1,115 @@
++﻿# DSH Console 桌面快捷方式的启动器
++#
++# 双击快捷方式时做两件事：控制台没在跑就静默启动，然后打开浏览器到带 token 的地址。
++# 由同目录的 dsh-console-launch.vbs 以隐藏窗口方式调用，所以整个过程不出现黑框。
++#
++# 直接手动跑也可以：
++#   powershell -ExecutionPolicy Bypass -File launch.ps1
++
++param(
++    [switch]$NoOpen   # 只启动、不开浏览器
++)
++
++$ErrorActionPreference = "Stop"
++$Self = Split-Path -Parent $MyInvocation.MyCommand.Path
++$Script = Join-Path $Self "dsh-console.js"
++
++$ConsoleHome = $env:DSH_CONSOLE_HOME
++if ([string]::IsNullOrWhiteSpace($ConsoleHome)) {
++    $ConsoleHome = Join-Path $env:USERPROFILE ".dsh-console"
++}
++$ConfigPath = Join-Path $ConsoleHome "config.json"
++$ServeLog = Join-Path $ConsoleHome "serve.log"
++
++function Show-Problem($Message) {
++    # 快捷方式没有控制台窗口，失败了只能弹窗，否则用户看到的就是"点了没反应"
++    try {
++        $shell = New-Object -ComObject WScript.Shell
++        $null = $shell.Popup($Message, 0, "DSH Console", 16)
++    } catch {
++        Write-Host $Message
++    }
++}
++
++function Read-Config {
++    if (-not (Test-Path $ConfigPath)) { return $null }
++    try {
++        return Get-Content $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
++    } catch {
++        return $null
++    }
++}
++
++function Test-Port([int]$Port) {
++    if ($Port -le 0) { return $false }
++    try {
++        $client = New-Object System.Net.Sockets.TcpClient
++        $task = $client.ConnectAsync("127.0.0.1", $Port)
++        if (-not $task.Wait(300)) { $client.Close(); return $false }
++        $ok = $client.Connected
++        $client.Close()
++        return $ok
++    } catch {
++        return $false
++    }
++}
++
++function Find-Node {
++    # 顺序与 install.ps1 保持一致：配置里记的 → PATH 里的 → 安装器下的便携 Node
++    $config = Read-Config
++    if ($config -and $config.nodePath -and (Test-Path $config.nodePath)) { return $config.nodePath }
++    $command = Get-Command node -ErrorAction SilentlyContinue
++    if ($command) { return $command.Source }
++    $portable = Join-Path $env:LOCALAPPDATA "dsh-node\node.exe"
++    if (Test-Path $portable) { return $portable }
++    return $null
++}
++
++if (-not (Test-Path $Script)) {
++    Show-Problem "找不到 $Script。`n`n安装目录可能被移动或删除了，请重新运行 DSH Console 安装器。"
++    exit 1
++}
++
++$config = Read-Config
++$port = 3088
++if ($config -and $config.consolePort) { $port = [int]$config.consolePort }
++
++if (-not (Test-Port $port)) {
++    $node = Find-Node
++    if (-not $node) {
++        Show-Problem "找不到 Node.js，控制台无法启动。`n`n请重新运行 DSH Console 安装器，或在控制台里点「一键配置」补装。"
++        exit 1
++    }
++    # -WindowStyle Hidden：不留任务栏黑窗口。日志照旧写 serve.log
++    Start-Process -FilePath $node `
++        -ArgumentList @("`"$Script`"", "serve") `
++        -WorkingDirectory $Self `
++        -WindowStyle Hidden | Out-Null
++
++    $ready = $false
++    for ($i = 0; $i -lt 60; $i++) {
++        Start-Sleep -Milliseconds 500
++        if (Test-Port $port) { $ready = $true; break }
++    }
++    if (-not $ready) {
++        $tail = ""
++        if (Test-Path $ServeLog) {
++            $tail = (Get-Content $ServeLog -Tail 5 -ErrorAction SilentlyContinue) -join "`n"
++        }
++        Show-Problem "控制台 30 秒内没起来。`n`n日志：$ServeLog`n`n$tail"
++        exit 1
++    }
++    # 首次启动会写出 token，等端口通了再读一次
++    $config = Read-Config
++}
++
++if ($NoOpen) { exit 0 }
++
++$hostPart = "127.0.0.1"
++if ($config -and $config.consoleHost -and $config.consoleHost -notin @("0.0.0.0", "::", "::0")) {
++    $hostPart = $config.consoleHost
++}
++$target = "http://${hostPart}:$port/"
++if ($config -and $config.token) { $target += "?token=$($config.token)" }
++
++Start-Process $target
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/package.json b/package.json
 --- a/package.json	2026-12-10 23:59:43.000000000 +0800
-+++ b/package.json	2026-12-12 01:08:44.536972988 +0800
++++ b/package.json	2026-12-12 01:32:40.375984932 +0800
 @@ -1,6 +1,6 @@
  {
    "name": "dsh-console",
 -  "version": "1.6.3",
-+  "version": "1.7.6",
++  "version": "1.7.7",
    "description": "Standalone cross-platform console for DeepSeek Harness Web (Windows / Linux / macOS, Node.js only)",
    "bin": {
      "dsh-console": "./dsh-console.js"
@@ -2558,7 +2766,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/presets/plugins.json b/presets/p
        "spec": "@ebony-vinyl/dsh-our-free-model@3.0.1",
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/README.md b/README.md
 --- a/README.md	2026-12-10 23:59:43.000000000 +0800
-+++ b/README.md	2026-12-12 01:09:43.957913190 +0800
++++ b/README.md	2026-12-12 01:33:09.061935829 +0800
 @@ -8,33 +8,49 @@
  ## 环境要求
  
@@ -2574,13 +2782,13 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/README.md b/README.md
 +
 +### Windows
 +
-+**下载 `dsh-console-1.7.6-setup.exe` 双击，按向导走。** 欢迎页 → 选目录 → 勾选项 → 进度 → 完成。不需要预装 Node.js，不需要开 PowerShell。
++**下载 `dsh-console-1.7.7-setup.exe` 双击，按向导走。** 欢迎页 → 选目录 → 勾选项 → 进度 → 完成。不需要预装 Node.js，不需要开 PowerShell。
 +
 +向导里可选：是否顺便装 DeepSeek Harness、pnpm 与推荐插件（不勾就只装控制台本体）、是否创建桌面快捷方式、完成后是否启动。进度页会实时滚动脚本输出，卡住时能看到卡在哪一步。
 +
 +卸载：从「设置 → 应用 → 已安装的应用 → DSH Console」，或开始菜单「DSH Console → 卸载 DSH Console」。卸载向导先列清楚要删什么，再让你决定是否保留 dsh、是否连会话数据一起删。
 +
-+装过旧版的话，安装器会先说"检测到 1.7.x，将升级到 1.7.6"，配置和会话都保留。
++装过旧版的话，安装器会先说"检测到 1.7.x，将升级到 1.7.7"，配置和会话都保留。
 +
 +想用命令行：`setup.exe /S`（静默）、`/D=路径`（装到指定目录），旧参数 `-dir <目录>`、`-no-start` 也认。`-dir` 后面带空格的路径请改用 `/D=路径`（放在命令最后）。
 +
@@ -2830,8 +3038,8 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/setup.cmd b/setup.cmd
 +pause
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/test/console.test.js b/test/console.test.js
 --- a/test/console.test.js	1970-01-01 07:30:00.000000000 +0730
-+++ b/test/console.test.js	2026-12-12 01:09:26.551344845 +0800
-@@ -0,0 +1,1143 @@
++++ b/test/console.test.js	2026-12-12 01:32:53.739962116 +0800
+@@ -0,0 +1,1189 @@
 +#!/usr/bin/env node
 +/**
 + * DSH Console 测试套件。
@@ -3975,9 +4183,55 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/test/console.test.js b/test/cons
 +    assert.ok(fs.existsSync(path.join(APP, "assets", "app.ico")));
 +  });
 +});
++
++describe("1.7.7：桌面快捷方式", () => {
++  const read = (name) => fs.readFileSync(path.join(APP, name), "utf8");
++
++  test("launch.ps1 带 BOM（PowerShell 5.1 按 ANSI 读无 BOM 文件，中文会乱码）", () => {
++    const buf = fs.readFileSync(path.join(APP, "launch.ps1"));
++    assert.deepEqual([...buf.subarray(0, 3)], [0xef, 0xbb, 0xbf], "缺 UTF-8 BOM");
++  });
++
++  test("launch.ps1 静默启动并探测端口，避免重复起进程", () => {
++    const ps = read("launch.ps1");
++    assert.match(ps, /-WindowStyle Hidden/, "会弹出黑色窗口");
++    assert.match(ps, /Test-Port/, "不探测端口就会在已运行时再起一个，serve 直接 EADDRINUSE");
++    assert.match(ps, /token=\$\(\$config\.token\)/, "打开浏览器必须带 token，否则落在登录门");
++  });
++
++  test("vbs 启动器是纯 ASCII（VBScript 按系统代码页读文件）", () => {
++    const buf = fs.readFileSync(path.join(APP, "dsh-console-launch.vbs"));
++    const bad = [...buf].filter((b) => b > 127).length;
++    assert.equal(bad, 0, `${bad} 个非 ASCII 字节，中文 Windows 上 MsgBox 会变乱码`);
++  });
++
++  test("vbs 以隐藏窗口调用 launch.ps1", () => {
++    const vbs = read("dsh-console-launch.vbs");
++    assert.match(vbs, /shell\.Run cmd, 0, False/);
++    assert.match(vbs, /launch\.ps1/);
++  });
++
++  test("bootstrap.ps1 的快捷方式指向启动器并带图标", () => {
++    const ps = read("bootstrap.ps1");
++    assert.match(ps, /dsh-console-launch\.vbs/, "重跑 bootstrap 会把快捷方式改回 cmd 入口");
++    assert.match(ps, /IconLocation/, "没有 IconLocation 会保存成空白图标");
++  });
++
++  test("uninstall.ps1 清掉桌面与开始菜单快捷方式", () => {
++    const ps = read("uninstall.ps1");
++    assert.match(ps, /DSH Console\.lnk/, "卸载后桌面上会留一个点不开的图标");
++    assert.match(ps, /Start Menu/);
++  });
++
++  test("install.ps1 会把启动器一起装过去", () => {
++    const ps = read("install.ps1");
++    assert.match(ps, /launch\.ps1/, "zip 安装路径下快捷方式会指向不存在的文件");
++    assert.match(ps, /dsh-console-launch\.vbs/);
++  });
++});
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/ui.html b/ui.html
 --- a/ui.html	2026-12-10 23:59:43.000000000 +0800
-+++ b/ui.html	2026-12-12 01:08:42.277899228 +0800
++++ b/ui.html	2026-12-12 01:08:42.000000000 +0800
 @@ -5,6 +5,8 @@
  <meta name="viewport" content="width=device-width, initial-scale=1">
  <meta name="color-scheme" content="light dark">
@@ -4092,8 +4346,8 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/ui.html b/ui.html
        return api("/api/config", { method: "POST", body: proxyBody() })
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/uninstall.ps1 b/uninstall.ps1
 --- a/uninstall.ps1	2026-12-10 23:59:43.000000000 +0800
-+++ b/uninstall.ps1	2026-12-12 00:44:01.000000000 +0800
-@@ -1,18 +1,150 @@
++++ b/uninstall.ps1	2026-12-12 01:29:17.062329938 +0800
+@@ -1,18 +1,176 @@
 -﻿# dsh-console Windows 卸载脚本
 +﻿# dsh-console 卸载向导（Windows）
 +#
@@ -4128,8 +4382,8 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/uninstall.ps1 b/uninstall.ps1
 +
 +if (-not (Test-Path (Join-Path $Target "dsh-console.js")) -and -not (Test-Path (Join-Path $Target "dsh-console.cmd"))) {
 +    throw "$Target 不像 dsh-console 安装目录，已中止"
-+}
-+
+ }
+ 
 +# ---------- 1) 说清楚要删什么，问一次 ----------
 +if (-not $Yes) {
 +    Write-Host ""
@@ -4165,15 +4419,41 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/uninstall.ps1 b/uninstall.ps1
 +    Say "没有找到开机启动项"
 +}
 +
++# ---------- 2.5) 快捷方式 ----------
++# 图形卸载器会自己删，但 `dsh-console uninstall` 和 zip 安装这两种路径不会，
++# 删完程序目录却留下快捷方式，桌面上就多一个点不开的白色图标。
++$ShortcutCount = 0
++$DesktopDir = [Environment]::GetFolderPath("Desktop")
++foreach ($Lnk in @(
++    (Join-Path $DesktopDir "DSH Console.lnk"),
++    (Join-Path $DesktopDir "dsh-console.lnk")
++)) {
++    if (Test-Path $Lnk) {
++        Remove-Item $Lnk -Force -ErrorAction SilentlyContinue
++        $ShortcutCount++
++    }
++}
++foreach ($MenuRoot in @(
++    (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"),
++    (Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs")
++)) {
++    $MenuDir = Join-Path $MenuRoot "DSH Console"
++    if (Test-Path $MenuDir) {
++        Remove-Item $MenuDir -Recurse -Force -ErrorAction SilentlyContinue
++        $ShortcutCount++
++    }
++}
++if ($ShortcutCount -gt 0) { Say "已移除桌面 / 开始菜单快捷方式" } else { Say "没有找到快捷方式" }
++
 +# ---------- 3) 停控制台进程（按命令行精确比对本目录的脚本，不按进程名乱杀） ----------
 +$Stopped = 0
 +foreach ($Proc in Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue) {
 +    if ($Proc.CommandLine -and $Proc.CommandLine -like "*$Target\dsh-console.js*") {
 +        try { Stop-Process -Id $Proc.ProcessId -Force -ErrorAction Stop; $Stopped++ } catch { }
 +    }
- }
++}
 +if ($Stopped -gt 0) { Say "已停止 $Stopped 个控制台进程" } else { Say "没有正在运行的控制台进程" }
- 
++
 +# ---------- 4) 停 DSH 进程并卸载 npm 全局包 ----------
 +if (-not $KeepDsh) {
 +    $DshStopped = 0
@@ -4234,7 +4514,8 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/uninstall.ps1 b/uninstall.ps1
  if (Test-Path $Target) {
      Remove-Item $Target -Recurse -Force
 +    Say "已删除程序目录 $Target"
-+}
+ }
+-Write-Host "[dsh-console] 已卸载（配置和日志保留在 $env:USERPROFILE\.dsh-console）"
 +
 +# ---------- 7) 配置与数据 ----------
 +if ($Purge) {
@@ -4249,8 +4530,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/uninstall.ps1 b/uninstall.ps1
 +    Say "配置和日志保留在 $ConsoleHome"
 +    if (-not $KeepDsh) { Say "DSH 数据保留在 $DshHome" }
 +    Say "如不再需要: Remove-Item -Recurse -Force `"$ConsoleHome`", `"$DshHome`""
- }
--Write-Host "[dsh-console] 已卸载（配置和日志保留在 $env:USERPROFILE\.dsh-console）"
++}
 +
 +Say "卸载完成"
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/uninstall.sh b/uninstall.sh

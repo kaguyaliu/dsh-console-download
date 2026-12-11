@@ -54,6 +54,8 @@ Var HPurge
 Var ArgDir
 Var ArgNoStart
 Var Installed
+Var LaunchExe
+Var LaunchArgs
 
 !define MUI_ABORTWARNING
 ; 窗口左上角、欢迎页与卸载页的图标
@@ -184,12 +186,26 @@ Section "主程序" SEC_MAIN
     ${EndIf}
   ${EndIf}
 
+  ; 快捷方式指向无窗口启动器（wscript + vbs）：
+  ; 直接指 dsh-console.cmd 会留一个最小化的黑色窗口在任务栏，浏览器也不会自己打开，
+  ; 用户看到的就是"双击图标，什么都没发生"。
+  StrCpy $LaunchExe "$SYSDIR\wscript.exe"
+  StrCpy $LaunchArgs '"$INSTDIR\dsh-console-launch.vbs"'
+  ${IfNot} ${FileExists} "$INSTDIR\dsh-console-launch.vbs"
+    StrCpy $LaunchExe "$INSTDIR\dsh-console.cmd"
+    StrCpy $LaunchArgs "serve"
+  ${ElseIfNot} ${FileExists} "$SYSDIR\wscript.exe"
+    ; 组策略禁用 Windows Script Host 的机器上退回 PowerShell（会闪一下窗口）
+    StrCpy $LaunchExe "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+    StrCpy $LaunchArgs '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\launch.ps1"'
+  ${EndIf}
+
   ${If} $OptDesktop == "1"
-    CreateShortCut "$DESKTOP\DSH Console.lnk" "$INSTDIR\dsh-console.cmd" "serve" "$INSTDIR\assets\app.ico" 0
+    CreateShortCut "$DESKTOP\DSH Console.lnk" "$LaunchExe" "$LaunchArgs" "$INSTDIR\assets\app.ico" 0 SW_SHOWNORMAL "" "启动 DSH Console 并在浏览器中打开"
     DetailPrint "已创建桌面快捷方式"
   ${EndIf}
   CreateDirectory "$SMPROGRAMS\DSH Console"
-  CreateShortCut "$SMPROGRAMS\DSH Console\DSH Console.lnk" "$INSTDIR\dsh-console.cmd" "serve" "$INSTDIR\assets\app.ico" 0
+  CreateShortCut "$SMPROGRAMS\DSH Console\DSH Console.lnk" "$LaunchExe" "$LaunchArgs" "$INSTDIR\assets\app.ico" 0 SW_SHOWNORMAL "" "启动 DSH Console 并在浏览器中打开"
   CreateShortCut "$SMPROGRAMS\DSH Console\卸载 DSH Console.lnk" "$INSTDIR\uninst.exe" "" "$INSTDIR\assets\app.ico" 0
 
   WriteUninstaller "$INSTDIR\uninst.exe"

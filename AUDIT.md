@@ -1026,3 +1026,60 @@ NSIS 的代价是界面是经典样式（不是网页那种现代感），但换
 - `makensis` 通过；`objdump -p` → `Subsystem = Windows GUI`。
 - `7z x` 解出 28 个文件，`diff -r` 与 `dist` 逐字节一致（另有 4 个 `$PLUGINSDIR` 运行时插件：`modern-wizard.bmp`、`nsDialogs.dll`、`System.dll`、`nsExec.dll`）。
 - 1.7.6：tar 1238551 B / zip 1245235 B / **setup.exe 1429883 B**；`SHA256SUMS` 32 行，签名与 `verify` 通过。
+
+## 二十七、桌面快捷方式：从"能点"到"点开就看到界面"（2026-12-12，产出 1.7.7）
+
+### 27.1 问题出在快捷方式的目标
+
+1.7.6 的桌面快捷方式指向 `dsh-console.cmd serve`。这个 cmd 内部是 `start "" /min node dsh-console.js serve`，所以双击的真实效果是：
+
+1. 黑框闪一下；
+2. 任务栏里出现一个**最小化的 node 窗口**，关掉它就等于停服务；
+3. **浏览器不会打开**，用户得自己去想地址和 token。
+
+第一次装的人看到的就是"我点了个图标，屏幕上什么也没发生"。这不是快捷方式参数写错，而是把"后台进程入口"当成"用户入口"用了。
+
+### 27.2 改成启动器
+
+新增两个文件，职责分开：
+
+- `dsh-console-launch.vbs`：由 `wscript.exe` 执行，`shell.Run cmd, 0, False` 以隐藏窗口调起 PowerShell，自己立刻退出。选 vbs 而不是让快捷方式直接指向 `powershell.exe`，是因为后者是控制台程序，`-WindowStyle Hidden` 仍会闪一下窗口。
+- `launch.ps1`：真正的逻辑。读 `config.json` 拿 `consolePort` → `TcpClient.ConnectAsync` 探端口 → 没在跑就用 `Start-Process -WindowStyle Hidden` 起 `serve`，每 500 ms 探一次、最多 30 秒 → 端口通了**重新读一次配置**（首次启动才会生成 token）→ `Start-Process "http://127.0.0.1:port/?token=..."`。已经在跑就跳过启动，只开浏览器。
+
+浏览器地址从配置里拼，不是写死 3088；`consoleHost` 是 `0.0.0.0`/`::` 时用 `127.0.0.1`。失败全部走 `WScript.Shell.Popup`：找不到 Node、30 秒超时（附 `serve.log` 尾部 5 行）、安装目录被移走。
+
+### 27.3 两处编码坑
+
+1. **`launch.ps1` 必须带 UTF-8 BOM**。PowerShell 5.1 对无 BOM 文件按系统 ANSI（简体中文是 GBK）解码，里面的中文弹窗会变乱码。测试里加了前三字节断言。
+2. **`dsh-console-launch.vbs` 必须纯 ASCII**。VBScript 同样按 ANSI 读脚本，且不做 BOM 识别。第一版写了中文注释和中文 MsgBox，390 个非 ASCII 字节——在中文 Windows 上正好"碰巧"能显示（GBK 解码 UTF-8 是乱码，不是），实际会是乱码方块。改成英文注释与英文提示，中文提示交给 `launch.ps1`。测试断言"非 ASCII 字节数 = 0"。
+
+### 27.4 顺带修掉的两处
+
+- **`bootstrap.ps1` 的快捷方式没有 `IconLocation`**。它在安装过程中被 NSIS 调用，执行顺序在 NSIS 建快捷方式之前，所以最终图标是 NSIS 设的；但用户之后只要重跑一次 bootstrap（或从控制台触发），图标就被覆盖成空白。现在 bootstrap 也写 `IconLocation`，并且改用同一套启动器。
+- **`uninstall.ps1` 完全不删快捷方式**。图形卸载器自己会删，但 `dsh-console uninstall` 命令、以及 zip 解压后跑 `install.ps1` 这两条路径都只调 `uninstall.ps1`——删完程序目录，桌面上留一个指向空路径的白色图标。现在卸载时清桌面 `DSH Console.lnk` / `dsh-console.lnk` 与开始菜单 `DSH Console` 目录（当前用户与所有用户两处都看）。
+- `install.ps1` 的复制清单补上 `launch.ps1`、`dsh-console-launch.vbs`、`setup.cmd`，否则 zip 安装路径下快捷方式指向不存在的文件。
+
+### 27.5 NSIS 侧
+
+快捷方式目标按机器实际情况选：
+
+- 默认 `wscript.exe` + `dsh-console-launch.vbs`；
+- 包内没有启动器（理论上不会）→ 退回 `dsh-console.cmd serve`；
+- 有启动器但 `$SYSDIR\wscript.exe` 不存在（组策略关掉 Windows Script Host 的机器）→ `powershell.exe -WindowStyle Hidden -File launch.ps1`。
+
+`CreateShortCut` 补了 description："启动 DSH Console 并在浏览器中打开"。
+
+### 27.6 验证
+
+- 测试 93 → 100（BOM、隐藏启动、端口探测、token 拼接、vbs 纯 ASCII、bootstrap 指向 vbs + IconLocation、uninstall 清 .lnk、install 复制清单）。
+- `makensis` 通过；`7z x` 解出 **30 个文件**，`diff -r` 与 dist 逐字节一致（新增 `launch.ps1` 3855 B、`dsh-console-launch.vbs` 1170 B）；`Subsystem = Windows GUI`。
+- 1.7.7：tar 1246048 B / zip 1250142 B / **setup.exe 1432928 B**；`SHA256SUMS` 35 行，签名与 `verify` 通过。
+- 仍然没有 Windows 真机：`launch.ps1` 的 PowerShell 语法只经过人工审查（无 BOM 与 ANSI 编码问题已用断言覆盖），双击实际效果需要用户第一次安装时确认。
+
+### 27.7 流程上的一个自伤
+
+验证 NSIS 语法时用了 `./build-installer.sh 1.7.6`，而脚本把产物固定写到 `releases/dsh-console-1.7.6-setup.exe`——**把已发布的 1.7.6 安装包覆盖成本地新编译的版本**（内容里是新的快捷方式逻辑，包内却没有 `launch.vbs`，会走 fallback）。随后 `sign` 又按被覆盖的文件重算了清单，于是 `SHA256SUMS` 与线上 1.7.6 对不上。
+
+发现方式：`git status` 里出现 `M releases/dsh-console-1.7.6-setup.exe`，而本轮根本没打算改 1.7.6。处理：从 Gitee 重新下载线上 1.7.6（哈希回到 `3e1d9ba6…`），重跑 `sign` 与 `verify`，再用 `sha256sum -c SHA256SUMS` 全量复核 35 个文件。
+
+根因是构建脚本没有"只验证"的出口。已加第二个参数：`./build-installer.sh 1.7.7 /tmp/verify-build.exe`，产物只写 /tmp。验证本次 1.7.7 在 /tmp 重编与 `releases/` 里的产物哈希完全相同（`ab864388…`），说明 NSIS 构建确定性没问题，也说明以后做语法验证不会再误伤已发布文件。
