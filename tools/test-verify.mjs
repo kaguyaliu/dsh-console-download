@@ -9,6 +9,12 @@ import fs from "node:fs";
 import path from "node:path";
 
 const target = process.argv[2] || path.join(process.env.HOME, ".local/share/dsh-console/dsh-console.js");
+if (!fs.existsSync(target)) {
+  console.error(`找不到 ${target}`);
+  console.error("用法: node tools/test-verify.mjs <dsh-console.js 的路径>");
+  console.error("  例如: node tools/test-verify.mjs /path/to/dsh-console-1.7.0/dsh-console.js");
+  process.exit(2);
+}
 const source = fs.readFileSync(target, "utf8");
 const start = source.indexOf("function verifySumsSignature(");
 if (start < 0) {

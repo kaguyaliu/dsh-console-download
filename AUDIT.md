@@ -1,5 +1,7 @@
 # DSH Console 1.6.3 审计报告
 
+> 这份报告是滚动记录：从 1.6.3 起每轮复查追加一节，所以后面的章节对应更高的版本。章节编号按写作顺序排，早期有两节（九、十：修复清单与优先级建议）是在十一、十二之后补的，序号因此不连续，内容没有缺漏。要快速定位，直接搜版本号（如"产出 1.7.0"）。
+
 对象：Gitee `kaguyaliu/dsh-console-download` v1.6.3 发行包
 范围：`dsh-console.js`（2296 行）、`ui.html`（1352 行）、`install.sh`、`bootstrap.sh`、`uninstall.sh`、`install.ps1`、`bootstrap.ps1`、`uninstall.ps1`、`presets/plugins.json`、Go 安装器 CLI
 方式：静态审读 + 在本机实际运行验证

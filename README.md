@@ -1,83 +1,79 @@
 # DSH Console
 
-DeepSeek Harness 的独立控制台：既可以在**桌面窗口**里使用，也可以直接用**浏览器**访问。
+DeepSeek Harness 的独立控制台：在浏览器里管理 dsh 的启停、插件、反向代理、日志和更新。
 
 > 作者：辉夜 · 邮箱：jmagi563ckbz1@163.com
-> 最新版本：**1.6.4**
+> 最新版本：**1.7.0**（以 [releases/latest](https://gitee.com/kaguyaliu/dsh-console-download/releases/latest) 为准，这一行可能没跟着改）
 
 本仓库只放安装包、截图与自动更新说明，**不含源代码**。
 
-## 两种使用方式
-
-| 方式 | 说明 |
-|---|---|
-| 桌面窗口 | 安装后双击桌面快捷方式，以 Edge/Chrome 应用窗口打开，无地址栏 |
-| 网页访问 | 直接打开控制台打印的 `http://127.0.0.1:3088/?token=...` |
-
-两种方式可以同时使用，数据互通。
-
 ## 下载
-
-最新版：<https://gitee.com/kaguyaliu/dsh-console-download/releases/latest>
 
 | 平台 | 文件 | 说明 |
 |---|---|---|
-| Windows 10/11 x64 | `dsh-console-1.6.4-setup.exe` | 安装向导，自动下载并校验 Node.js |
-| Linux x64 | `dsh-console-1.6.4-linux-x64-installer` | 单文件安装器，自动下载并校验 Node.js |
-| Windows / Linux 通用 | `dsh-console-1.6.4.zip` / `.tar.gz` | 需自备 Node.js 24.9+ |
+| Windows / Linux / macOS 通用 | `dsh-console-1.7.0.zip` 或 `.tar.gz` | 解压即用；附带引导脚本，会自动下载并校验 Node.js 24.9 |
+| 校验值 | `SHA256SUMS` + `SHA256SUMS.sig` | 清单用 Ed25519 签名，公钥内置在程序里 |
 
-校验值见 `SHA256SUMS`。
+1.6.3 及更早版本另发过 `-setup.exe` 和 `-linux-x64-installer` 两个安装器，从 1.6.4 起已停止维护，**不要再下载那两个文件**——它们装出来的是旧版本，走的还是没验签的更新通道。
 
-## 功能
+## 安装
 
-- **服务管理**：启动 / 停止 / 重启，状态、PID、运行时长、自动重启
-- **访问地址**：自动生成带 token 的地址，支持复制、打开、轮换
-- **桌面模式**：独立应用窗口、软件图标、桌面快捷方式
-- **插件管理**：查看已安装插件、启用状态，更新插件、一键安装推荐插件
-- **反向代理**：内置 HTTPS 反代、Basic Auth、TLS 证书与到期提示
-- **运行日志**：实时刷新、当前/上次日志、下载、清空
-- **自动更新**：强制自动或提示后更新，支持检查、立即更新、回滚
-- **安装向导**：环境自检、可选跳过推荐插件、失败重试、入口校验
-- **支持作者**：内置支付宝 / 微信收款码
+### 方式一：引导脚本（推荐，不需要预装 Node.js）
 
-## Windows 安装
+**Windows**（PowerShell 5.1 及以上）：
 
-1. 下载 `dsh-console-1.6.4-setup.exe` 并双击运行
-2. 安装向导自动下载 Node.js 24.9，校验 SHA256 后释放
-3. 创建桌面快捷方式、开始菜单项和软件图标
-4. 启动后首次点击「开始一键配置」，安装 DeepSeek Harness 与推荐插件
-
-无需预装 Node.js / npm；首次安装与首次配置需要联网。
-
-## Linux 安装
-
-```bash
-chmod +x dsh-console-1.6.4-linux-x64-installer
-./dsh-console-1.6.4-linux-x64-installer
+```powershell
+# 解压后进入目录
+powershell -ExecutionPolicy Bypass -File .\bootstrap.ps1
 ```
 
-安装器会：
-
-- 下载并校验 Node.js
-- 安装到 `~/.local/share/dsh-console`
-- 创建 `~/.local/bin/dsh-console`（命令行）和 `dsh-console-app`（桌面窗口）
-- 创建应用菜单入口、图标和卸载动作
-
-也可以使用通用包手动运行：
+**Linux / macOS**：
 
 ```bash
-tar -xzf dsh-console-1.6.4.tar.gz
-cd dsh-console-1.6.4
-npm install -g @deepseek-ai/dsh@latest
-node dsh-console.js serve
+tar -xzf dsh-console-1.7.0.tar.gz && cd dsh-console-1.7.0
+sh bootstrap.sh
 ```
+
+引导脚本会：按平台下载 Node.js 24.9 → 用官方 `SHASUMS256.txt` 校验 → 装到 `~/.local/share/dsh-node`（Windows 为 `%LOCALAPPDATA%\dsh-node`）→ 调 `install.sh` / `install.ps1` 安装控制台 → 首次配置（装 `@deepseek-ai/dsh`、pnpm 和推荐插件）。
+
+### 方式二：手动安装（已装 Node.js 24.9+）
+
+```bash
+# Linux / macOS
+sh install.sh                 # 装到 ~/.local/share/dsh-console
+sh install.sh --service       # 顺便装成开机自启（systemd / launchd）
+```
+
+```powershell
+# Windows
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+装完终端会打印 `http://127.0.0.1:3088/?token=...`，用浏览器打开，点「一键配置」把 dsh 和插件补齐。
+
+### 首次使用
+
+1. 打开带 token 的地址（启动时终端会打印完整地址；token 存在 `~/.dsh-console/config.json`，`dsh-console config` 打印该文件路径）
+2. 「服务」页点「一键配置」，等待 dsh 装好
+3. 需要外网访问时再配「反向代理」（HTTPS + Basic Auth）
 
 ## 卸载
 
-- **Windows**：开始菜单「卸载 DSH Console」，或运行 `DSH Console.exe --uninstall`
-- **Linux**：应用菜单中的「卸载 DSH Console」，或运行安装目录下 `uninstall.sh`
+装完之后程序目录里就有卸载脚本，三种入口是同一套逻辑：
 
-卸载会删除程序、快捷方式和卸载项，保留 `~/.dsh-console` 用户配置。
+```bash
+dsh-console uninstall          # 交互确认：卸控制台 + DeepSeek Harness，保留配置和会话数据
+dsh-console uninstall --yes    # 不询问，同上
+dsh-console uninstall --keep-dsh   # 只卸控制台，保留 DSH
+dsh-console uninstall --purge      # 连 ~/.dsh-console、~/.dsh 和便携 Node/pnpm 一起删
+```
+
+```bash
+sh ~/.local/share/dsh-console/uninstall.sh                                    # Linux / macOS
+powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\dsh-console\uninstall.ps1"   # Windows
+```
+
+卸载会停掉开机自启、停掉正在运行的控制台和 dsh 进程、`npm uninstall -g @deepseek-ai/dsh`（npm 卸不掉时按真实安装目录直接删，连软链和 `dsh` 命令一起清）、删命令行入口、应用菜单项和程序目录。**配置、日志、会话数据默认保留**，要一起删加 `--purge`。
 
 ## 自动更新
 
@@ -87,9 +83,31 @@ node dsh-console.js serve
 - **提示后更新**：在设置页显示可用版本，手动点击更新
 - 设置页支持「检查更新」「立即更新」「回滚上一版本」
 - 更新前完整备份程序、presets、assets 与配置
-- 安装/配置任务进行时暂停自动更新
+- 从 1.6.4 起更新包强制验签：清单 `SHA256SUMS` 必须带 Ed25519 签名，验不过就拒绝更新
 
-调试时可设置 `DSH_CONSOLE_DISABLE_UPDATE=1` 临时关闭。
+调试时可设置 `DSH_CONSOLE_DISABLE_UPDATE=1` 临时关闭。签名方案与威胁模型见 [SECURITY.md](SECURITY.md)。
+
+## 常用命令
+
+```bash
+dsh-console                  # 启动控制台（默认 127.0.0.1:3088）
+dsh-console serve --port 3090 --host 127.0.0.1
+dsh-console start|stop|restart
+dsh-console status [--json]
+dsh-console logs [--lines 200]
+dsh-console setup            # 一键安装 dsh、pnpm 和推荐插件
+dsh-console install-service | uninstall-service
+dsh-console uninstall [--yes] [--keep-dsh] [--purge]
+dsh-console doctor           # 环境自检
+dsh-console config           # 打印配置文件路径
+```
+
+## 配置与数据
+
+- 配置：`~/.dsh-console/config.json`（Windows 为 `%USERPROFILE%\.dsh-console\config.json`）
+- 日志：`~/.dsh-console/dsh-web.log`
+- dsh 自己的数据：`~/.dsh`（可用 `DSH_HOME` 覆盖）
+- 可用环境变量 `DSH_CONSOLE_HOME` 覆盖控制台目录
 
 ## 插件源
 
@@ -111,23 +129,23 @@ node dsh-console.js serve
 
 ## 常见问题
 
-**安装时提示无法下载 Node.js？**
-安装器会依次尝试 nodejs.org 与 npmmirror，并校验 SHA256；请检查网络或代理。
+**下载 Node.js 失败或校验不过？**
+引导脚本会依次尝试 nodejs.org 与 npmmirror，下载完必须与官方 `SHASUMS256.txt` 对上才继续，对不上直接中止——不会装一个来路不明的 Node。检查网络或代理后重试。
 
 **3080 / 3088 端口被占用？**
-3080 是 dsh，3088 是控制台。可在设置页修改控制台端口；dsh 端口修改后需重启 dsh。
+3080 是 dsh，3088 是控制台。可在设置页修改控制台端口（改完要重启控制台生效）；dsh 端口修改后需重启 dsh。
 
-**Windows 提示未知发布者？**
-安装器暂未做代码签名，可核对 `SHA256SUMS` 后运行。代码签名与更新清单签名的完整方案见 [SECURITY.md](SECURITY.md)。
+**Windows 提示未知发布者 / SmartScreen 拦截？**
+安装包没有代码签名证书（CA 的代码签名要硬件令牌，作者没有），可先核对 `SHA256SUMS` 再放行。更新通道是另一套机制，用 Ed25519 签名，不依赖证书，见 [SECURITY.md](SECURITY.md)。
 
 **`npm install -g @deepseek-ai/dsh` 报 ETARGET？**
 `@deepseek-ai/dsh` 目前只有预发布版本，semver 的 `*` 范围不匹配预发布版。请显式写 `@latest` 或具体版本，例如 `npm install -g @deepseek-ai/dsh@0.2.2-rc.5`。
 
-**桌面窗口为什么是 Edge/Chrome 样式？**
-桌面模式使用系统浏览器的应用窗口模式，不额外捆绑 Chromium，体积更小。
+**桌面快捷方式在哪？**
+Windows 引导脚本会在桌面创建 `DSH Console.lnk`；Linux 引导脚本会写 `~/.local/share/applications/dsh-console.desktop`；macOS 不创建。没有独立窗口程序，点开就是用系统浏览器访问带 token 的地址。
 
-**用户数据在哪里？**
-配置、日志与安装状态在 `~/.dsh-console`（Windows 为 `%USERPROFILE%\.dsh-console`）。
+**卸载之后还有什么留着？**
+默认保留 `~/.dsh-console`（配置、日志）和 `~/.dsh`（会话数据）。要清干净用 `dsh-console uninstall --purge`，或手动删这两个目录。
 
 ## 作者与版权
 

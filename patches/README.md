@@ -2,7 +2,9 @@
 
 ## installer-and-console-fixes.patch
 
-针对 1.6.3 发行包的综合修复（四轮累计），涉及 11 个文件、1330 行改动，含一套 56 用例的测试。
+从 1.6.3 发行包到 1.7.0 的全部源码改动，7 轮复查累积：涉及 13 个文件、3820 行 diff，测试从 0 个用例长到 84 个。
+
+覆盖的版本：1.6.4、1.6.5、1.6.6、1.6.7、1.6.8、1.6.9、1.7.0。打完补丁再按 `package.json` 改版本号，就得到对应的源码树；仓库里的发行包已验证可以由此逐字节重建。
 
 应用方式：
 
@@ -12,27 +14,47 @@ cd dsh-console-1.6.3
 patch -p1 < ../patches/installer-and-console-fixes.patch
 ```
 
-修改内容：
+涉及文件（13）：`dsh-console.js`、`ui.html`、`package.json`、`README.md`、`CHANGELOG.md`（新增）、`install.sh`、`install.ps1`、`uninstall.sh`、`uninstall.ps1`、`bootstrap.sh`、`bootstrap.ps1`、`presets/plugins.json`、`test/console.test.js`（新增）。
 
-- `dsh-console.js`：更新清单验签（Ed25519）、npm 包规格改 `@latest`、systemd 单元路径加引号
-- `bootstrap.sh`：Node.js 下载改为多源重试 + 强制 SHA256 校验
-- `bootstrap.ps1`：拿不到官方哈希时拒绝安装，不再静默跳过
-- `uninstall.sh`：rm 安全护栏、精确停止残留进程、清理桌面菜单项
-- `install.sh` / `install.ps1`：npm 命令补 `@latest`
-- `presets/plugins.json`：插件地址钉到 commit sha，并写入 sha256
-- `dsh-console.js`（第三轮）：token 落盘、一键配置包名补 `@latest`、配置原子保存、
-  macOS 进程识别走 `ps`、路径前缀误判、CLI 参数校验、Node 要求提示
-- `ui.html`：token 用完从地址栏清除（`history.replaceState`）
-- `README.md`：安装命令补 `@latest`
-- `test/console.test.js`：新增 56 个用例的测试套件（`npm test`）
-- `package.json`：测试脚本与 `files` 列表带上 `test`
+主要改动：
+
+**更新通道**
+- 更新清单改为 Ed25519 签名 + 内置公钥，验不过就拒绝（1.6.4）
+- 解包前做归档路径校验，防 `../` 逃逸
+- 更新检查加超时（原实现超时后 `updateBusy` 永久锁死）
+- 拷贝中途失败从备份还原，不留半新半旧
+- `restartArgs()`：升级后保留 `--port` / `--host`，不再掉回配置端口
+
+**安装 / 引导**
+- `bootstrap.sh` / `bootstrap.ps1` 下载 Node 强制校验 SHA256，拿不到官方哈希就中止（不再静默降级）
+- `bootstrap.sh` 按 `uname -s` 选平台包，macOS 不再下 Linux 版
+- `bootstrap.ps1` 显式启用 TLS 1.2，修 PowerShell 5.1 的"基础连接已经关闭"
+
+**卸载**
+- 卸载脚本随安装落地（以前装完就找不到）
+- 默认连 `@deepseek-ai/dsh` 一起卸；npm 卸不掉时按真实包目录清（含软链、`bin/dsh`）
+- 修 `[ "$pid" = "$$" ] || continue` 写反导致的"卸载后进程仍在跑"
+- `--keep-dsh` / `--purge` / `--yes` 三个开关，交互先列清单再确认
+
+**服务 / 进程**
+- macOS 开机自启改用 launchd（原实现往 systemd 目录写 unit，等于空操作）
+- systemd 单元 `ExecStart` 路径加引号，支持带空格的安装路径
+- `spawn` 加 `guardSpawn`：子进程起不来不再带走整个控制台
+- 进程识别 macOS 走 `ps`，Linux 走 `/proc`；停止时不使用 `pkill -f`
+
+**配置 / 界面**
+- `config.json` 原子写 + `.bak` 恢复；`applyConfig` 先算后提交
+- 设置页 `nodePath` 真正生效（`activeNode()`）
+- 反向代理监听地址校验（拒绝域名与乱填）；改控制台端口返回 `needsConsoleRestart` 并提示
+- 修 `withBusy()` 无条件解锁按钮、连续弹窗第二个被隐藏
+- token 用完从地址栏清除（`history.replaceState`）
 
 背景与逐条说明见 [AUDIT.md](../AUDIT.md)。
 
 ## 跑测试
 
 ```bash
-cd dsh-console-1.6.3
+cd dsh-console-1.6.3        # 打完补丁之后
 node --test test/console.test.js   # 或 npm test
 ```
 
