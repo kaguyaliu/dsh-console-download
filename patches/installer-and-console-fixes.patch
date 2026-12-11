@@ -106,7 +106,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/bootstrap.ps1 b/bootstrap.ps1
  Write-Host "[bootstrap] 完成。"
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/bootstrap.sh b/bootstrap.sh
 --- a/bootstrap.sh	2026-12-10 23:59:43.000000000 +0800
-+++ b/bootstrap.sh	2026-12-12 01:36:45.316565659 +0800
++++ b/bootstrap.sh	2026-12-12 01:40:38.280167013 +0800
 @@ -37,21 +37,63 @@
      aarch64|arm64) NODE_ARCH="arm64" ;;
      *) fail "不支持的 CPU 架构: $ARCH" ;;
@@ -178,7 +178,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/bootstrap.sh b/bootstrap.sh
    fi
    NODE_BIN="$NODE_DIR/bin"
    say "已准备 Node.js $NODE_VERSION"
-@@ -66,29 +108,75 @@
+@@ -66,29 +108,76 @@
  "$BIN_DIR/dsh-console" setup
  
  DESKTOP_DIR="$HOME/.local/share/applications"
@@ -225,7 +225,8 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/bootstrap.sh b/bootstrap.sh
 +  DATA_DIR="${DSH_CONSOLE_HOME:-$HOME/.dsh-console}"
 +  mkdir -p "$DATA_DIR"
 +  LOG="$DATA_DIR/serve.log"
-+  "$BIN_DIR/dsh-console" serve > "$LOG" 2>&1 &
++  # 控制台自己写 serve.log，这里只保留 stderr，避免同一行出现两次
++  "$BIN_DIR/dsh-console" serve >/dev/null 2>>"$LOG" &
 +  SERVE_PID=$!
 +  CONFIG="$DATA_DIR/config.json"
 +  # 端口和 token 都从配置里读：控制台端口可能被用户改过，写死 3088 会打印一个打不开的地址。
@@ -264,9 +265,20 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/bootstrap.sh b/bootstrap.sh
    say "未启动控制台（--no-start），可稍后运行: dsh-console"
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/CHANGELOG.md b/CHANGELOG.md
 --- a/CHANGELOG.md	1970-01-01 07:30:00.000000000 +0730
-+++ b/CHANGELOG.md	2026-12-12 01:38:05.043429229 +0800
-@@ -0,0 +1,381 @@
++++ b/CHANGELOG.md	2026-12-12 01:41:30.244078094 +0800
+@@ -0,0 +1,392 @@
 +# 更新日志
++
++## 1.7.9
++
++两处“看起来在工作、其实什么都没发生”的问题。
++
++### 修复
++
++- **Windows 上 `serve.log` 从来不存在**。控制台的启动日志只是写 stdout，靠启动器 `> serve.log` 重定向落到文件。而 `bootstrap.ps1` 和 `launch.ps1` 都是用 `Start-Process -WindowStyle Hidden` 直接起进程，**没有任何重定向**——于是在 Windows 上这个文件要么不存在，要么停留在很久以前某次手动重定向的内容。启动失败的提示里让人「看 serve.log」，打开是空的；日志页、诊断里提到的启动日志同理。
++  现在由程序自己写（`enableServeLog`，启动时截断后逐行追加），谁启动都有日志；同时接管 `uncaughtException` / `unhandledRejection`，把堆栈写进日志再按 Node 默认语义退出——隐藏窗口里崩掉至少留下线索。
++  Linux/macOS 的启动器相应改成只追加 stderr（`>/dev/null 2>>serve.log`），否则每行会写两遍。
++- **自动更新不会更新快捷方式**。更新只替换程序文件，桌面图标还指向 `dsh-console.cmd`：从 1.7.6 以前升上来的用户，双击仍然留一个黑窗口、不打开浏览器。现在每个版本第一次启动时，把**已存在**的快捷方式重写一遍：Windows 用一段临时 PowerShell（COM `WScript.Shell`）改成 `wscript + dsh-console-launch.vbs` 并带上图标；Linux/macOS 把 `.desktop` 改成指向 `dsh-console-launch.sh`、`Terminal=false`、带 `Icon=`。用 `~/.dsh-console/.shortcut-version` 记账，每版只跑一次。用户没装桌面图标就不主动创建。
 +
 +## 1.7.8
 +
@@ -649,20 +661,28 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/CHANGELOG.md b/CHANGELOG.md
 +- 一键配置增加环境自检、可选跳过推荐插件、失败自动重试、profile 备份
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
 --- a/dsh-console.js	2026-12-10 23:59:43.000000000 +0800
-+++ b/dsh-console.js	2026-12-12 01:37:09.432524394 +0800
-@@ -19,9 +19,10 @@
++++ b/dsh-console.js	2026-12-12 01:41:51.973040915 +0800
+@@ -19,13 +19,18 @@
  const crypto = require("crypto");
  const { spawn, spawnSync } = require("child_process");
  
 -const VERSION = "1.6.3";
-+const VERSION = "1.7.8";
++const VERSION = "1.7.9";
  const PNPM_VERSION = "9.15.9";
  const IS_WIN = process.platform === "win32";
 +const IS_MAC = process.platform === "darwin";
  const HOME = process.env.DSH_CONSOLE_HOME || path.join(os.homedir(), ".dsh-console");
  const CONFIG_FILE = path.join(HOME, "config.json");
  const PID_FILE = path.join(HOME, "harness.json");
-@@ -34,6 +35,12 @@
+ const LOG_FILE = path.join(HOME, "dsh-web.log");
++// 控制台自己的启动日志。以前靠启动器 `> serve.log` 重定向，Windows 的
++// bootstrap.ps1 / launch.ps1 都没做这一步，于是 serve.log 从来不存在，
++// 出错提示里让人去看的那个文件是空的。现在由程序自己写，谁启动都有。
++const SERVE_LOG = path.join(HOME, "serve.log");
+ const INSTALL_LOG = path.join(HOME, "install.log");
+ const INSTALL_STATE = path.join(HOME, "install.json");
+ const SETUP_STATE = path.join(HOME, "setup.json");
+@@ -34,6 +39,12 @@
  const UPDATE_DIR = path.join(HOME, "update");
  const UPDATE_STATE_FILE = path.join(HOME, "update-state.json");
  const UPDATE_API = process.env.DSH_CONSOLE_UPDATE_API || "https://gitee.com/api/v5/repos/kaguyaliu/dsh-console-download/releases/latest";
@@ -675,7 +695,56 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
  const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
  let updateBusy = false;
  const STATE_FILE = path.join(HOME, "state.json");
-@@ -75,7 +82,25 @@
+@@ -57,8 +68,47 @@
+   return new Promise((resolve) => setTimeout(resolve, ms));
+ }
+ 
++let serveLogReady = false;
++
+ function log(message) {
+-  process.stdout.write(`[dsh-console] ${message}\n`);
++  const line = `[dsh-console] ${message}\n`;
++  try {
++    // Windows 隐藏窗口启动时 stdout 可能是个失效句柄，write 会抛 EPIPE；
++    // 日志写不出去不能连累服务启动
++    process.stdout.write(line);
++  } catch {
++    /* 忽略 */
++  }
++  if (!serveLogReady) return;
++  try {
++    // 同步写：启动日志一共几十行，退出前必须落盘（异步流会丢最后几行）
++    fs.appendFileSync(SERVE_LOG, line);
++  } catch {
++    /* 磁盘满、只读之类，不能因为写日志把服务搞挂 */
++  }
++}
++
++function enableServeLog() {
++  try {
++    ensureHome();
++    fs.writeFileSync(SERVE_LOG, "");   // 保留"每次启动是一份新日志"的语义
++    serveLogReady = true;
++  } catch {
++    serveLogReady = false;
++    return;
++  }
++  // Windows 上启动器不重定向 stderr，未捕获异常只会消失在一个隐藏窗口里。
++  // 至少把它写进 serve.log，再按 Node 的默认语义退出。
++  // 没有 error 监听时，stdout 的 EPIPE 会变成未捕获异常
++  try { process.stdout.on("error", () => {}); } catch {}
++  process.on("uncaughtException", (error) => {
++    log("未捕获异常，进程退出: " + ((error && error.stack) || String(error)));
++    process.exit(1);
++  });
++  process.on("unhandledRejection", (reason) => {
++    log("未处理的 Promise 拒绝，进程退出: " + ((reason && reason.stack) || String(reason)));
++    process.exit(1);
++  });
+ }
+ 
+ function ensureHome() {
+@@ -75,7 +125,25 @@
  
  function writeJson(file, value) {
    ensureHome();
@@ -702,7 +771,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
  }
  
  function fileSize(file) {
-@@ -159,7 +184,7 @@
+@@ -159,7 +227,7 @@
      autoStart: false,
      restartOnCrash: true,
      updateMode: "force",
@@ -711,7 +780,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
      proxy: {
        enabled: false,
        host: "0.0.0.0",
-@@ -176,11 +201,27 @@
+@@ -176,11 +244,27 @@
  function loadConfig() {
    ensureHome();
    const defaults = defaultConfig();
@@ -741,7 +810,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    return config;
  }
  
-@@ -225,12 +266,46 @@
+@@ -225,12 +309,46 @@
    return process.execPath;
  }
  
@@ -789,7 +858,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    const nodeDir = path.dirname(process.execPath);
    const localCandidates = [
      path.join(nodeDir, "..", "lib", "node_modules", "@deepseek-ai", "dsh", "lib", "bin.js"),
-@@ -273,16 +348,16 @@
+@@ -273,16 +391,16 @@
      dshEntryCache = { at: Date.now(), entry: { exe: dsh } };
      return dshEntryCache.entry;
    }
@@ -809,7 +878,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    }
    if (IS_WIN && /\.(cmd|bat)$/i.test(entry.exe)) {
      const line = [quoteWindows(entry.exe), ...args.map(quoteWindows)].join(" ");
-@@ -291,7 +366,7 @@
+@@ -291,7 +409,7 @@
    return { cmd: entry.exe, args };
  }
  
@@ -818,7 +887,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    const key = entry.js || entry.exe;
    let mtime = 0;
    try {
-@@ -305,16 +380,20 @@
+@@ -305,16 +423,20 @@
    if (entry.js) {
      try {
        const packageFile = path.join(path.dirname(entry.js), "..", "package.json");
@@ -842,7 +911,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    }
    versionCache.set(key, { mtime, version, at: Date.now() });
    return version;
-@@ -323,16 +402,33 @@
+@@ -323,16 +445,33 @@
  function detectDsh(config) {
    try {
      const entry = resolveDshEntry(config);
@@ -880,7 +949,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
  }
  
  /* ------------------------------------------------------------------ */
-@@ -364,11 +460,29 @@
+@@ -364,11 +503,29 @@
    return next;
  }
  
@@ -911,7 +980,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
      if (!parts.length) return false;
      if (entry) {
        const target = path.resolve(entry);
-@@ -538,7 +652,8 @@
+@@ -538,7 +695,8 @@
    const running = alive || owner != null;
    const managed = Boolean(info && alive && (owner == null || owner === info.pid));
    const detected = detectDsh(config);
@@ -921,7 +990,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    const state = readState();
    return {
      running,
-@@ -555,7 +670,8 @@
+@@ -555,7 +713,8 @@
      dshPath: detected.path,
      dshReady: detected.ok,
      dshError: detected.error,
@@ -931,7 +1000,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
      nodeCompatible: compatibility.ok,
      nodeRequired: compatibility.required,
      install: installSnapshot(),
-@@ -573,20 +689,20 @@
+@@ -573,20 +732,20 @@
  async function startDsh(config, options = {}) {
    const status = await getStatus(config);
    if (status.running) {
@@ -957,7 +1026,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    }
    const args = dshArgs(config, dshVersion);
    ensureHome();
-@@ -597,7 +713,7 @@
+@@ -597,7 +756,7 @@
      restartAttempts: options.auto ? readState().restartAttempts || 0 : 0,
      watchdogGaveUp: options.auto ? Boolean(readState().watchdogGaveUp) : false,
    });
@@ -966,7 +1035,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    const fd = fs.openSync(LOG_FILE, "a");
    let child;
    try {
-@@ -706,6 +822,18 @@
+@@ -706,6 +865,18 @@
    };
  }
  
@@ -985,7 +1054,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
  function installDsh() {
    const current = installSnapshot();
    if (current.running) throw new Error("已有安装任务正在进行，请稍候");
-@@ -713,7 +841,11 @@
+@@ -713,7 +884,11 @@
    ensureHome();
    fs.writeFileSync(INSTALL_LOG, "");
    const fd = fs.openSync(INSTALL_LOG, "a");
@@ -998,7 +1067,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    let cmd = npm;
    let argv = args;
    if (IS_WIN && /\.(cmd|bat)$/i.test(npm)) {
-@@ -728,6 +860,7 @@
+@@ -728,6 +903,7 @@
      env: { ...process.env },
    });
    fs.closeSync(fd);
@@ -1006,7 +1075,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    child.unref();
    writeJson(INSTALL_STATE, { pid: child.pid, startedAt: Date.now() });
    versionCache.clear();
-@@ -802,7 +935,7 @@
+@@ -802,7 +978,7 @@
  }
  
  function dshEnv(config, pnpm) {
@@ -1015,7 +1084,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    const env = {
      ...process.env,
      PATH: [pnpm.dir, nodeDir, process.env.PATH || ""].join(path.delimiter),
-@@ -811,8 +944,8 @@
+@@ -811,8 +987,8 @@
    return env;
  }
  
@@ -1026,7 +1095,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    return spawnSync(command.cmd, command.args, {
      env,
      encoding: "utf8",
-@@ -862,7 +995,9 @@
+@@ -862,7 +1038,9 @@
      const npm = findExecutable("npm");
      if (!npm) throw new Error("未找到 npm。请先安装 Node.js 24.9+");
      log("正在安装 @deepseek-ai/dsh ...");
@@ -1037,7 +1106,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
        encoding: "utf8",
        windowsHide: true,
        timeout: 600000,
-@@ -873,9 +1008,9 @@
+@@ -873,9 +1051,9 @@
      detected = detectDsh(config);
      if (!detected.ok) throw new Error("dsh 安装后仍不可用: " + detected.error);
    }
@@ -1049,7 +1118,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    }
    const pnpm = ensurePnpm();
    const env = dshEnv(config, pnpm);
-@@ -886,7 +1021,7 @@
+@@ -886,7 +1064,7 @@
    const profilePackage = path.join(profileDir, "package.json");
    if (!fs.existsSync(profilePackage)) {
      log("正在初始化 DSH Web profile ...");
@@ -1058,7 +1127,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
      if (dump.status !== 0 || !fs.existsSync(profilePackage)) {
        throw new Error("初始化 DSH profile 失败:\n" + tailText(dump));
      }
-@@ -913,14 +1048,42 @@
+@@ -913,14 +1091,42 @@
      log("备份 profile 失败: " + error.message);
    }
    const preset = options.plugins === false ? { plugins: [] } : loadPreset();
@@ -1104,7 +1173,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
      }
      if (added.status !== 0) {
        result.failed.push({ spec: plugin.spec, error: tailText(added) });
-@@ -1008,7 +1171,7 @@
+@@ -1008,7 +1214,7 @@
      const pnpm = ensurePnpm();
      const env = dshEnv(config, pnpm);
      const entry = resolveDshEntry(config);
@@ -1113,7 +1182,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
      if (result.status !== 0) throw new Error(tailText(result));
      writeJson(PLUGIN_STATE, { running: false, done: true, at: Date.now() });
      log("插件更新完成");
-@@ -1020,12 +1183,14 @@
+@@ -1020,12 +1226,14 @@
  
  function diagnostics(config) {
    const detected = detectDsh(config);
@@ -1129,7 +1198,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
      platform: process.platform,
      home: HOME,
      configFile: CONFIG_FILE,
-@@ -1140,6 +1305,9 @@
+@@ -1140,6 +1348,9 @@
      upstream.once("data", () => {
        upstreamData = true;
      });
@@ -1139,7 +1208,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
      upstream.on("error", (error) => {
        log(`代理上游错误: ${error.message}`);
        if (!connected || !upstreamData) {
-@@ -1161,20 +1329,25 @@
+@@ -1161,20 +1372,25 @@
    client.on("data", onData);
  }
  
@@ -1172,7 +1241,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    let server;
    if (proxy.tlsCert) {
      server = tls.createServer(
-@@ -1254,6 +1427,9 @@
+@@ -1254,6 +1470,9 @@
  }
  
  async function startProxyAction(config) {
@@ -1182,7 +1251,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    const status = await getStatus(config);
    if (!status.running) {
      await startDsh(config);
-@@ -1288,19 +1464,10 @@
+@@ -1288,19 +1507,10 @@
    return crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
  }
  
@@ -1205,7 +1274,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
  }
  
  function sendJson(res, code, payload) {
-@@ -1316,24 +1483,38 @@
+@@ -1316,24 +1526,38 @@
  function readBody(req) {
    return new Promise((resolve, reject) => {
      let size = 0;
@@ -1248,7 +1317,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    });
  }
  
-@@ -1341,56 +1522,81 @@
+@@ -1341,56 +1565,81 @@
    return typeof value === "string" && net.isIP(value) !== 0 && value !== "0.0.0.0" && value !== "::";
  }
  
@@ -1359,7 +1428,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    };
  }
  
-@@ -1490,6 +1696,10 @@
+@@ -1490,6 +1739,10 @@
    }
    if (req.method === "POST" && url.pathname === "/api/plugins/update") {
      if (pluginSnapshot().running) throw new Error("插件更新正在进行，请稍候");
@@ -1370,7 +1439,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
      ensureHome();
      fs.writeFileSync(PLUGIN_LOG, "");
      const fd = fs.openSync(PLUGIN_LOG, "a");
-@@ -1501,6 +1711,7 @@
+@@ -1501,6 +1754,7 @@
        env: { ...process.env },
      });
      fs.closeSync(fd);
@@ -1378,7 +1447,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
      child.unref();
      writeJson(PLUGIN_STATE, { running: true, pid: child.pid, startedAt: Date.now() });
      sendJson(res, 200, { ok: true, message: "已开始更新插件" });
-@@ -1570,6 +1781,7 @@
+@@ -1570,6 +1824,7 @@
        env: { ...process.env },
      });
      fs.closeSync(fd);
@@ -1386,7 +1455,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
      child.unref();
      writeJson(SETUP_STATE, { running: true, pid: child.pid, startedAt: Date.now() });
      sendJson(res, 200, { ok: true, message: "已开始一键配置，请稍候…" });
-@@ -1593,7 +1805,13 @@
+@@ -1593,7 +1848,13 @@
    if (req.method === "POST" && url.pathname === "/api/config") {
      const body = await readBody(req);
      const updated = applyConfig(config, body);
@@ -1401,7 +1470,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
      return;
    }
    if (req.method === "GET" && url.pathname === "/api/proxy") {
-@@ -1605,7 +1823,15 @@
+@@ -1605,7 +1866,15 @@
      const action = String(body.action || "");
      const result = await withOperationLock(async () => {
        if (action === "start") return startProxyAction(config);
@@ -1418,7 +1487,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
        throw new Error("action 必须为 start / stop");
      });
      sendJson(res, 200, { ...result, proxy: { ...proxyStatus(), ...proxyCertInfo(config) }, status: await getStatus(config) });
-@@ -1617,16 +1843,28 @@
+@@ -1617,16 +1886,28 @@
  function startConsole(config) {
    const server = http.createServer((req, res) => {
      route(req, res, config).catch((error) => {
@@ -1450,7 +1519,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
      server.once("error", onError);
      server.listen(config.consolePort, config.consoleHost, () => {
        server.removeListener("error", onError);
-@@ -1648,6 +1886,41 @@
+@@ -1648,6 +1929,41 @@
      fs.writeFileSync(file, content, "utf8");
      return `已添加开机启动项: ${file}`;
    }
@@ -1492,7 +1561,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    const unitDir = path.join(os.homedir(), ".config", "systemd", "user");
    fs.mkdirSync(unitDir, { recursive: true });
    const unit = [
-@@ -1657,8 +1930,9 @@
+@@ -1657,8 +1973,9 @@
      "",
      "[Service]",
      "Type=simple",
@@ -1504,7 +1573,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
      "Restart=on-failure",
      "RestartSec=3",
      "",
-@@ -1684,6 +1958,16 @@
+@@ -1684,6 +2001,16 @@
        return "未找到开机启动项";
      }
    }
@@ -1521,7 +1590,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    const unitFile = path.join(os.homedir(), ".config", "systemd", "user", "dsh-console.service");
    spawnSync("systemctl", ["--user", "disable", "--now", "dsh-console.service"], { encoding: "utf8", timeout: 30000 });
    try {
-@@ -1696,6 +1980,473 @@
+@@ -1696,6 +2023,473 @@
  }
  
  /* ------------------------------------------------------------------ */
@@ -1995,7 +2064,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
  /* CLI                                                                 */
  /* ------------------------------------------------------------------ */
  
-@@ -1739,14 +2490,15 @@
+@@ -1739,14 +2533,15 @@
  
  function doctorReport(config) {
    const detected = detectDsh(config);
@@ -2013,7 +2082,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
      { name: "npm", ok: Boolean(npm), detail: npm || "未找到，请安装 Node.js" },
      { name: "pnpm", ok: true, detail: pnpm || "首次配置时自动安装 9.15.9" },
      { name: "DeepSeek Harness", ok: detected.ok, detail: detected.ok ? detected.version : detected.error },
-@@ -1759,32 +2511,51 @@
+@@ -1759,32 +2554,51 @@
  
  function doctor(config) {
    const detected = detectDsh(config);
@@ -2077,7 +2146,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
  }
  
  function httpGetText(url, redirects) {
-@@ -1796,8 +2567,23 @@
+@@ -1796,8 +2610,23 @@
          return reject(new Error("HTTP " + (res ? res.statusCode : "?")));
        }
        const chunks = [];
@@ -2103,7 +2172,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
      }, redirects === undefined ? 5 : redirects);
    });
  }
-@@ -1810,10 +2596,30 @@
+@@ -1810,10 +2639,30 @@
          if (res) res.resume();
          return reject(new Error("HTTP " + (res ? res.statusCode : "?")));
        }
@@ -2136,7 +2205,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
      }, redirects === undefined ? 5 : redirects);
    });
  }
-@@ -1856,6 +2662,8 @@
+@@ -1856,6 +2705,8 @@
      checkedAt: state.checkedAt || 0,
      lastError: state.lastError || "",
      appliedAt: state.appliedAt || 0,
@@ -2145,7 +2214,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
      backupVersion: backup.version || "",
      backupAt: backup.at || 0,
    };
-@@ -1887,6 +2695,70 @@
+@@ -1887,6 +2738,70 @@
    });
  }
  
@@ -2216,7 +2285,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
  async function performUpdate(config, release, tag) {
    const assets = release.assets || [];
    const asset = assets.find((item) => /dsh-console-.*\.tar\.gz$/.test(item.name || ""));
-@@ -1906,23 +2778,28 @@
+@@ -1906,23 +2821,28 @@
    }
    if (!downloaded) throw new Error("下载更新包失败");
    const sumsAsset = assets.find((item) => /SHA256SUMS$/.test(item.name || ""));
@@ -2256,7 +2325,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    const roots = fs.readdirSync(stage).map((name) => path.join(stage, name)).filter((dir) => fs.existsSync(path.join(dir, "dsh-console.js")));
    if (!roots.length) throw new Error("更新包结构不正确");
    const appDir = __dirname;
-@@ -1943,12 +2820,13 @@
+@@ -1943,12 +2863,13 @@
    const applyScript = path.join(UPDATE_DIR, "apply.js");
    const restartMode = isSystemdManaged() ? "systemd" : "spawn";
    fs.writeFileSync(applyScript, APPLY_SCRIPT, "utf8");
@@ -2271,7 +2340,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    child.unref();
    writeUpdateState({ latest: tag, checkedAt: Date.now(), appliedAt: Date.now(), lastError: "" });
    log("应用更新包，控制台即将重启...");
-@@ -1960,11 +2838,16 @@
+@@ -1960,11 +2881,16 @@
    if (!manual && (setupSnapshot().running || installSnapshot().running)) return updateState();
    updateBusy = true;
    try {
@@ -2289,7 +2358,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
      if ((config.updateMode || "force") !== "force" && !manual) {
        log("发现新版本 " + tag + "，已按“提示后更新”策略等待确认");
        return updateState();
-@@ -1980,7 +2863,7 @@
+@@ -1980,7 +2906,7 @@
  }
  
  async function applyLatest(config) {
@@ -2298,7 +2367,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    const tag = String(release.tag_name || "").replace(/^v/, "");
    if (!isNewer(tag, VERSION)) return updateState();
    await performUpdate(config, release, tag);
-@@ -1999,13 +2882,20 @@
+@@ -1999,13 +2925,20 @@
    const restartMode = isSystemdManaged() ? "systemd" : "spawn";
    const applyScript = path.join(UPDATE_DIR, "apply.js");
    fs.writeFileSync(applyScript, APPLY_SCRIPT, "utf8");
@@ -2320,7 +2389,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    log("正在回滚到 " + backup.version + "...");
    setTimeout(() => process.exit(restartMode === "systemd" ? 1 : 0), 500);
    return { version: backup.version };
-@@ -2015,19 +2905,38 @@
+@@ -2015,19 +2948,38 @@
  const fs = require("fs");
  const path = require("path");
  const { spawn } = require("child_process");
@@ -2365,7 +2434,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
        cwd: appDir, detached: true, stdio: ["ignore", out, out], env: process.env,
      });
      child.on("error", (error) => {
-@@ -2044,27 +2953,31 @@
+@@ -2044,27 +2996,31 @@
  `;
  
  function startWatchdog(config) {
@@ -2405,12 +2474,89 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
        return;
      }
      writeState({ restartAttempts: attempts });
-@@ -2079,8 +2992,14 @@
+@@ -2078,9 +3034,91 @@
+   if (watchdogTimer.unref) watchdogTimer.unref();
  }
  
++// 自动更新只替换程序文件，不会动快捷方式：从 1.7.6 以前的版本升级上来的用户，
++// 桌面图标仍指向 dsh-console.cmd（双击留一个黑窗口、不打开浏览器）。
++// 这里在每个版本第一次启动时把已有快捷方式重写一遍，幂等，没装就跳过。
++function refreshShortcuts() {
++  try {
++    const marker = path.join(HOME, ".shortcut-version");
++    let applied = "";
++    try { applied = fs.readFileSync(marker, "utf8").trim(); } catch {}
++    if (applied === VERSION) return;
++    if (IS_WIN) refreshShortcutWindows();
++    else refreshShortcutUnix();
++    fs.writeFileSync(marker, VERSION);
++  } catch {
++    /* 快捷方式修不好不该影响控制台启动 */
++  }
++}
++
++function refreshShortcutWindows() {
++  const profile = process.env.USERPROFILE;
++  if (!profile) return;
++  const lnk = path.join(profile, "Desktop", "DSH Console.lnk");
++  // 用户没勾桌面快捷方式就别硬塞一个
++  if (!fs.existsSync(lnk)) return;
++  const vbs = path.join(__dirname, "dsh-console-launch.vbs");
++  const icon = path.join(__dirname, "assets", "app.ico");
++  const wscript = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "wscript.exe");
++  let target = wscript;
++  let args = `"${vbs}"`;
++  if (!fs.existsSync(vbs) || !fs.existsSync(wscript)) {
++    target = path.join(__dirname, "dsh-console.cmd");
++    args = "serve";
++  }
++  const quote = (value) => String(value).replace(/'/g, "''");
++  const lines = [
++    "$ErrorActionPreference = 'Stop'",
++    `$s = (New-Object -ComObject WScript.Shell).CreateShortcut('${quote(lnk)}')`,
++    `$s.TargetPath = '${quote(target)}'`,
++    `$s.Arguments = '${quote(args)}'`,
++    `$s.WorkingDirectory = '${quote(__dirname)}'`,
++    fs.existsSync(icon) ? `$s.IconLocation = '${quote(icon)},0'` : "",
++    `$s.Description = '启动 DSH Console 并在浏览器中打开'`,
++    "$s.Save()",
++  ].filter(Boolean);
++  const script = path.join(HOME, "refresh-shortcut.ps1");
++  // 带 BOM：PowerShell 5.1 对无 BOM 文件按 GBK 解码，中文描述会乱码
++  fs.writeFileSync(script, "\ufeff" + lines.join("\r\n") + "\r\n", "utf8");
++  try {
++    spawnSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script], { windowsHide: true, timeout: 20000 });
++  } finally {
++    try { fs.rmSync(script, { force: true }); } catch {}
++  }
++}
++
++function refreshShortcutUnix() {
++  const desktopFile = path.join(os.homedir(), ".local", "share", "applications", "dsh-console.desktop");
++  if (!fs.existsSync(desktopFile)) return;
++  const launcher = path.join(__dirname, "dsh-console-launch.sh");
++  if (!fs.existsSync(launcher)) return;
++  try { fs.chmodSync(launcher, 0o755); } catch {}
++  const icon = path.join(__dirname, "assets", "app.png");
++  const content = [
++    "[Desktop Entry]",
++    "Type=Application",
++    "Name=DSH Console",
++    "Comment=DeepSeek Harness 控制台：双击打开网页界面",
++    `Exec="${launcher}"`,
++    fs.existsSync(icon) ? `Icon=${icon}` : "",
++    "Terminal=false",
++    "Categories=Development;",
++    "",
++  ].filter(Boolean).join("\n");
++  // .desktop 结尾留一个换行：有些桌面环境的解析器会读最后一行到 EOF
++  fs.writeFileSync(desktopFile, content.endsWith("\n") ? content : content + "\n", "utf8");
++}
++
  async function serve(config, options) {
 -  if (options.port) config.consolePort = Number(options.port);
 -  if (options.host) config.consoleHost = String(options.host);
++  enableServeLog();
 +  if (options.port !== undefined && options.port !== true) {
 +    if (!isValidPort(options.port)) throw new Error(`--port 无效: ${options.port}（应为 1-65535 的整数）`);
 +    config.consolePort = Number(options.port);
@@ -2422,7 +2568,15 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    const server = await startConsole(config);
    log(`DSH Console ${VERSION}`);
    log(`控制台: http://${config.consoleHost}:${config.consolePort}/?token=${config.token}`);
-@@ -2130,6 +3049,7 @@
+@@ -2100,6 +3138,7 @@
+     }
+   }
+   startWatchdog(config);
++  setTimeout(() => refreshShortcuts(), 1200).unref?.();
+   setTimeout(() => checkForUpdate(config), 5000);
+   const updateTimer = setInterval(() => checkForUpdate(config), UPDATE_INTERVAL);
+   if (updateTimer.unref) updateTimer.unref();
+@@ -2130,6 +3169,7 @@
    dsh-console diagnostics                                输出 JSON 诊断信息
    dsh-console doctor                                     环境自检
    dsh-console install-service | uninstall-service        安装/移除开机自启
@@ -2430,7 +2584,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    dsh-console config                                     显示配置文件路径
    dsh-console version                                    显示版本
  
-@@ -2188,6 +3108,9 @@
+@@ -2188,6 +3228,9 @@
      case "uninstall-service":
        log(uninstallService());
        return;
@@ -2440,7 +2594,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
      case "config":
        console.log(CONFIG_FILE);
        return;
-@@ -2209,6 +3132,12 @@
+@@ -2209,6 +3252,12 @@
  
  module.exports = {
    VERSION,
@@ -2453,7 +2607,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    defaultConfig,
    loadConfig,
    saveConfig,
-@@ -2241,6 +3170,10 @@
+@@ -2241,6 +3290,10 @@
    rotateToken,
    proxyCertInfo,
    pidMatchesDsh,
@@ -2464,7 +2618,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    startProxy,
    stopProxy,
    proxyStatus,
-@@ -2253,6 +3186,8 @@
+@@ -2253,6 +3306,8 @@
    stopProxyAction,
    isValidHost,
    isValidPort,
@@ -2475,8 +2629,8 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    HOME,
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console-launch.sh b/dsh-console-launch.sh
 --- a/dsh-console-launch.sh	1970-01-01 07:30:00.000000000 +0730
-+++ b/dsh-console-launch.sh	2026-12-12 01:36:37.317579341 +0800
-@@ -0,0 +1,113 @@
++++ b/dsh-console-launch.sh	2026-12-12 01:40:38.280167013 +0800
+@@ -0,0 +1,115 @@
 +#!/bin/sh
 +# DSH Console 启动器（Linux / macOS）
 +#
@@ -2552,9 +2706,11 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console-launch.sh b/dsh-cons
 +  mkdir -p "$CONSOLE_HOME"
 +  # nohup + setsid：关掉终端/退出登录后控制台继续跑；没有 setsid（macOS）就用 nohup
 +  if command -v setsid >/dev/null 2>&1; then
-+    nohup setsid "$NODE" "$SELF_DIR/dsh-console.js" serve >"$LOG" 2>&1 &
++    # 日志正文由程序自己写进 serve.log（见 dsh-console.js 的 enableServeLog），
++    # 这里只把 stderr 追加进去；stdout 丢弃，否则每行会写两遍
++    nohup setsid "$NODE" "$SELF_DIR/dsh-console.js" serve >/dev/null 2>>"$LOG" &
 +  else
-+    nohup "$NODE" "$SELF_DIR/dsh-console.js" serve >"$LOG" 2>&1 &
++    nohup "$NODE" "$SELF_DIR/dsh-console.js" serve >/dev/null 2>>"$LOG" &
 +  fi
 +  SERVE_PID=$!
 +
@@ -2646,7 +2802,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/install.command b/install.comman
 +read -r _ || true
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/install.ps1 b/install.ps1
 --- a/install.ps1	2026-12-10 23:59:43.000000000 +0800
-+++ b/install.ps1	2026-12-12 01:37:37.087477068 +0800
++++ b/install.ps1	2026-12-12 01:37:37.000000000 +0800
 @@ -5,7 +5,11 @@
  
  $ErrorActionPreference = "Stop"
@@ -2725,7 +2881,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/install.ps1 b/install.ps1
  Write-Host "  3) 打开终端里打印的带 token 地址"
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/install.sh b/install.sh
 --- a/install.sh	2026-12-10 23:59:43.000000000 +0800
-+++ b/install.sh	2026-12-12 01:36:48.418560352 +0800
++++ b/install.sh	2026-12-12 01:36:48.000000000 +0800
 @@ -21,19 +21,38 @@
  
  say "安装到 $PREFIX"
@@ -2782,7 +2938,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/install.sh b/install.sh
  say "  3) 打开终端里打印的带 token 地址"
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/launch.ps1 b/launch.ps1
 --- a/launch.ps1	1970-01-01 07:30:00.000000000 +0730
-+++ b/launch.ps1	2026-12-12 01:37:09.413524426 +0800
++++ b/launch.ps1	2026-12-12 01:37:09.000000000 +0800
 @@ -0,0 +1,147 @@
 +﻿# DSH Console 桌面快捷方式的启动器
 +#
@@ -2933,12 +3089,12 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/launch.ps1 b/launch.ps1
 +Start-Process $target
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/package.json b/package.json
 --- a/package.json	2026-12-10 23:59:43.000000000 +0800
-+++ b/package.json	2026-12-12 01:37:09.434524390 +0800
++++ b/package.json	2026-12-12 01:41:12.988107617 +0800
 @@ -1,6 +1,6 @@
  {
    "name": "dsh-console",
 -  "version": "1.6.3",
-+  "version": "1.7.8",
++  "version": "1.7.9",
    "description": "Standalone cross-platform console for DeepSeek Harness Web (Windows / Linux / macOS, Node.js only)",
    "bin": {
      "dsh-console": "./dsh-console.js"
@@ -2997,7 +3153,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/presets/plugins.json b/presets/p
        "spec": "@ebony-vinyl/dsh-our-free-model@3.0.1",
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/README.md b/README.md
 --- a/README.md	2026-12-10 23:59:43.000000000 +0800
-+++ b/README.md	2026-12-12 01:38:05.097429136 +0800
++++ b/README.md	2026-12-12 01:41:30.245078092 +0800
 @@ -8,33 +8,49 @@
  ## 环境要求
  
@@ -3013,13 +3169,13 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/README.md b/README.md
 +
 +### Windows
 +
-+**下载 `dsh-console-1.7.8-setup.exe` 双击，按向导走。** 欢迎页 → 选目录 → 勾选项 → 进度 → 完成。不需要预装 Node.js，不需要开 PowerShell。
++**下载 `dsh-console-1.7.9-setup.exe` 双击，按向导走。** 欢迎页 → 选目录 → 勾选项 → 进度 → 完成。不需要预装 Node.js，不需要开 PowerShell。
 +
 +向导里可选：是否顺便装 DeepSeek Harness、pnpm 与推荐插件（不勾就只装控制台本体）、是否创建桌面快捷方式、完成后是否启动。进度页会实时滚动脚本输出，卡住时能看到卡在哪一步。
 +
 +卸载：从「设置 → 应用 → 已安装的应用 → DSH Console」，或开始菜单「DSH Console → 卸载 DSH Console」。卸载向导先列清楚要删什么，再让你决定是否保留 dsh、是否连会话数据一起删。
 +
-+装过旧版的话，安装器会先说"检测到 1.7.x，将升级到 1.7.8"，配置和会话都保留。
++装过旧版的话，安装器会先说"检测到 1.7.x，将升级到 1.7.9"，配置和会话都保留。
 +
 +想用命令行：`setup.exe /S`（静默）、`/D=路径`（装到指定目录），旧参数 `-dir <目录>`、`-no-start` 也认。`-dir` 后面带空格的路径请改用 `/D=路径`（放在命令最后）。
 +
@@ -3269,8 +3425,8 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/setup.cmd b/setup.cmd
 +pause
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/test/console.test.js b/test/console.test.js
 --- a/test/console.test.js	1970-01-01 07:30:00.000000000 +0730
-+++ b/test/console.test.js	2026-12-12 01:37:13.365517665 +0800
-@@ -0,0 +1,1234 @@
++++ b/test/console.test.js	2026-12-12 01:41:15.540103250 +0800
+@@ -0,0 +1,1268 @@
 +#!/usr/bin/env node
 +/**
 + * DSH Console 测试套件。
@@ -4505,6 +4661,40 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/test/console.test.js b/test/cons
 +    assert.match(read("install.sh"), /dsh-console-launch\.sh/, "zip 安装后桌面入口指向不存在的文件");
 +  });
 +});
++
++describe("1.7.9：启动日志与快捷方式自愈", () => {
++  const read = (name) => fs.readFileSync(path.join(APP, name), "utf8");
++
++  test("控制台自己写 serve.log（不再依赖启动器重定向）", () => {
++    const source = read("dsh-console.js");
++    assert.match(source, /const SERVE_LOG = path\.join\(HOME, "serve\.log"\)/);
++    assert.match(source, /appendFileSync\(SERVE_LOG/, "只写 stdout 的话，Windows 隐藏窗口里的日志直接消失");
++    assert.match(source, /enableServeLog\(\);\s*\n\s*if \(options\.port/, "serve 入口必须调用 enableServeLog");
++  });
++
++  test("未捕获异常写进日志再退出", () => {
++    const source = read("dsh-console.js");
++    assert.match(source, /uncaughtException/);
++    assert.match(source, /unhandledRejection/);
++  });
++
++  test("启动器不再把 stdout 重定向到 serve.log（否则每行写两遍）", () => {
++    for (const file of ["dsh-console-launch.sh", "bootstrap.sh"]) {
++      const sh = read(file);
++      assert.ok(!/>\s*"\$LOG"\s*2>&1/.test(sh), `${file} 仍在重定向 stdout`);
++      assert.match(sh, /2>>"\$LOG"/, `${file} 应该只追加 stderr`);
++    }
++  });
++
++  test("版本变化时重写快捷方式", () => {
++    const source = read("dsh-console.js");
++    assert.match(source, /refreshShortcuts\(\)/, "serve 里没有调用");
++    assert.match(source, /\.shortcut-version/, "没有版本标记，每次启动都会跑一遍 PowerShell");
++    assert.match(source, /wscript\.exe/, "Windows 侧要指向 wscript + vbs");
++    assert.match(source, /IconLocation/, "重写时不带图标等于把图标抹掉");
++    assert.match(source, /Terminal=false/, "Linux 侧要改成不开终端的启动器");
++  });
++});
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/ui.html b/ui.html
 --- a/ui.html	2026-12-10 23:59:43.000000000 +0800
 +++ b/ui.html	2026-12-12 01:08:42.000000000 +0800
@@ -4622,7 +4812,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/ui.html b/ui.html
        return api("/api/config", { method: "POST", body: proxyBody() })
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/uninstall.ps1 b/uninstall.ps1
 --- a/uninstall.ps1	2026-12-10 23:59:43.000000000 +0800
-+++ b/uninstall.ps1	2026-12-12 01:36:10.138625854 +0800
++++ b/uninstall.ps1	2026-12-12 01:36:10.000000000 +0800
 @@ -1,18 +1,184 @@
 -﻿# dsh-console Windows 卸载脚本
 +﻿# dsh-console 卸载向导（Windows）

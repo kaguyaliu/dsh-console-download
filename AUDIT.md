@@ -1153,3 +1153,51 @@ Terminal=false
 - `7z x` 解出 **32 个文件**，与 dist 逐字节一致；`Subsystem = Windows GUI`；包内 `launch.sh` 通过 `sh -n`。
 - 1.7.8：tar 1267320 B / zip 1272707 B / **setup.exe 1453073 B**；`SHA256SUMS` 38 行，`verify` 通过，`sha256sum -c` 全量匹配。
 - 流程教训：这轮先打了包再改 CHANGELOG/README，导致包内文档是旧的，只能重打 tar/zip、重编 exe、重算哈希。以后文档改完再打包。
+
+## 二十九、日志与快捷方式的自愈（2026-12-12，产出 1.7.9）
+
+### 29.1 两个"看起来在工作、其实什么都没发生"
+
+**日志从未落盘（Windows）**。`log()` 只写 `process.stdout`，`serve.log` 是启动器用 `> serve.log` 重定向造出来的。Linux 的 `bootstrap.sh` / `launch.sh` 都这么做，所以那边一直有日志；但 Windows 的 `bootstrap.ps1` 与 `launch.ps1` 用的是
+
+```powershell
+Start-Process -WindowStyle Hidden -FilePath $Console -ArgumentList "serve"
+```
+
+没有重定向。隐藏窗口里的 stdout 直接丢了，`serve.log` 要么不存在、要么是某次手动重定向留下的旧文件。而 1.7.7 的启动器在失败时恰恰让人「看 serve.log」——指向一个空文件。
+
+**更新不修快捷方式**。更新包只覆盖程序文件（`APPLY_SCRIPT` 里对 stage 目录整体 `cpSync`），完全不碰桌面图标。1.7.6 以前装的用户走自动更新升到最新，桌面图标仍指 `dsh-console.cmd`：双击留一个最小化黑窗口、不打开浏览器——1.7.7 修好的那件事，对老用户没生效。
+
+### 29.2 日志改由程序自己写
+
+- 新增 `SERVE_LOG = $HOME/serve.log` 与 `enableServeLog()`，在 `serve` 入口调用：先截断（保留"每次启动一份新日志"的语义），之后 `log()` 每行同步 `appendFileSync`。同步写是有意的：进程退出前最后几行必须落盘，异步流会丢。
+- 写失败（磁盘满、只读）只吞掉异常，不能因为写日志把服务搞挂。
+- 顺带接管 `uncaughtException` / `unhandledRejection`：写进日志再 `exit(1)`。Windows 隐藏窗口崩溃原来一无所有，现在至少有堆栈。
+- Linux 启动器改为 `>/dev/null 2>>"$LOG"`：正文由程序写，stderr 追加，stdout 丢弃——否则每行出现两次。
+
+实测（Linux）：
+
+| 启动方式 | serve.log |
+|---|---|
+| `node dsh-console.js serve` 直接跑 | 3 行，内容正确 |
+| `dsh-console-launch.sh` 拉起 | 3 行（不是 6 行），无重复 |
+
+### 29.3 快捷方式自愈
+
+`refreshShortcuts()` 在 `serve` 启动 1.2 秒后异步执行，条件只有一个：`$HOME/.shortcut-version` 里的版本 ≠ 当前版本。
+
+- **Windows**：`%USERPROFILE%\Desktop\DSH Console.lnk` 存在才处理（用户没勾桌面图标就不主动创建）。用一段临时 PowerShell 改写：`TargetPath = wscript.exe`、`Arguments = "…\dsh-console-launch.vbs"`、`WorkingDirectory`、`IconLocation = assets\app.ico,0`、`Description`。脚本带 UTF-8 BOM 写盘（PS 5.1 否则按 GBK 解码中文描述），路径里的单引号按 PowerShell 规则转义成两个，执行完删除。
+- **Linux/macOS**：`~/.local/share/applications/dsh-console.desktop` 存在才处理，重写成 `Exec="…/dsh-console-launch.sh"`、`Icon=…/assets/app.png`、`Terminal=false`，并顺手给启动器补可执行位。
+- 整个过程包在 try/catch 里：快捷方式修不好不能影响控制台启动。
+
+实测（Linux，隔离 `HOME`）：预置一份旧样式 `.desktop`（`Exec=dsh-console serve` + `Terminal=true`），启动控制台后文件被改写成启动器版本，`Terminal=false`、`Icon=` 齐全、结尾有换行，`.shortcut-version` 写入 `1.7.9`。
+
+顺带修了生成 `.desktop` 时 `filter(Boolean)` 会把结尾空行滤掉的问题——有些桌面环境解析器会读到 EOF。
+
+### 29.4 发布
+
+- 测试 107 → **111**（日志自写与 serve 调用、异常捕获、启动器不再重定向 stdout、快捷方式自愈的四个关键点）。
+- `7z x` 解出 32 个文件、逐字节一致；`Subsystem = Windows GUI`。
+- 1.7.9：tar / zip / **setup.exe 1455317 B**；`SHA256SUMS` 41 行，`verify` 通过，`sha256sum -c` 全量匹配。具体哈希见 `releases/SHA256SUMS`。
+- 加固：`log()` 的 `process.stdout.write` 包了 try/catch，并给 stdout 挂了 `error` 监听——Windows 隐藏窗口下 stdout 可能是失效句柄，EPIPE 不该连累启动（这一条是写审计时想到的，属于预防性修复，未在真机复现）。
+- 仍未验证：Windows 上那段临时 PowerShell 的实际效果（`WScript.Shell` COM、图标、description）。下一轮有真机先说这件事。
