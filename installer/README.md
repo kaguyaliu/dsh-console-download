@@ -1,38 +1,46 @@
-# Windows 安装程序（setup.exe）
+# Windows 图形安装器
 
-一个 Go 单文件程序，把发行包整体嵌进 exe，双击后解包并调用包里那套 `bootstrap.ps1`。
-它自己**不实现**安装逻辑——装 Node、校验 SHA256、装 dsh 与插件、建快捷方式，全在脚本里。
-重复实现一套只会让两边慢慢漂移。
+NSIS 脚本，产出单文件 `setup.exe`：欢迎 → 选目录 → 勾选项 → 进度（实时日志）→ 完成。
+卸载走同一套界面，入口在开始菜单和「设置 → 应用 → 已安装的应用」。
 
 ```
 installer/
-├── main.go              # 解包 + 调用引导脚本
-├── console_windows.go   # 控制台切 UTF-8（否则中文在 GBK 代码页下是乱码）
-├── console_other.go
-├── build.sh             # 打包成 exe
-└── payload/             # 构建时放 dsh-console-<版本>.tar.gz（不进仓库）
+├── nsis/setup.nsi        # 安装与卸载向导
+└── build-installer.sh    # 打 exe
 ```
 
 ## 构建
 
 ```bash
-# 先有 releases/dsh-console-1.7.3.tar.gz
-cd installer && ./build.sh 1.7.3
-# → releases/dsh-console-1.7.3-setup.exe
+# 先有 releases/dsh-console-1.7.5.tar.gz
+sudo apt-get install -y nsis        # 只需一次
+cd installer && ./build-installer.sh 1.7.5
+# → releases/dsh-console-1.7.5-setup.exe
 
-cd .. && node tools/release.mjs sign releases/   # exe 会一起写进 SHA256SUMS
+cd .. && node tools/release.mjs sign releases/
 ```
 
-## 行为
+## 它做什么，不做什么
 
-- 双击打开控制台窗口，中文提示，回车开始。
-- 参数与旧安装器一致：`-yes` 不询问、`-dir <路径>` 指定安装目录（转成 `DSH_CONSOLE_PREFIX` 交给脚本）、`-no-start` 装完不启动。
-- 另有 `-dry-run` 只解包不安装、`-keep` 装完保留临时文件，两个都是排查用。
-- 解包时剥掉发行包的第一层版本目录，目录项与符号链接一律跳过（不处理链接就不会有路径穿越）。
-- 失败时打印子进程退出码、常见原因与日志位置，然后停住窗口。
+只做界面和"铺地板"：解包文件、建快捷方式、写控制面板卸载项、把脚本输出滚到详情框。
+
+安装动作本身仍然由包里的 `install.ps1` / `bootstrap.ps1` 完成，卸载由 `uninstall.ps1` 完成。
+安装器和脚本之间只通过一个约定通信：环境变量 `DSH_CONSOLE_PREFIX`（安装目录）。
+
+这样脚本改了，安装器不用跟着改；反过来界面改版也不会碰安装逻辑。
+
+## 命令行
+
+| 参数 | 作用 |
+|---|---|
+| `/S` | 静默安装（不显示向导） |
+| `/D=路径` | 指定安装目录（必须放在最后，NSIS 标准） |
+| `-dir 路径` | 同上，兼容旧版安装器 |
+| `-no-start` | 装完不启动控制台 |
+| `uninst.exe /S` | 静默卸载 |
 
 ## 已知限制
 
-- **没有代码签名**。首次运行会弹 SmartScreen「Windows 已保护你的电脑」。消除它需要 CA 签发的证书（CA/B Forum 要求硬件令牌或云端 HSM），没有免费方案。
-- 不请求管理员权限，装到 `%LOCALAPPDATA%\dsh-console`。
-- 内核逻辑在 Linux 上用一个假发行包验证过（解包/权限/失败退出码），Windows 真机行为未验证。
+- **没有代码签名**，首次运行会弹 SmartScreen「Windows 已保护你的电脑」。消除它需要 CA 证书（硬件令牌或云端 HSM），没有免费方案。
+- 安装器是 32 位程序（NSIS 默认），在 64 位 Windows 上通过 WOW64 运行，不影响安装结果。
+- 界面与流程在 Linux 上只能验证到"编译通过 + 文件全部打包 + PE 是 GUI 子系统"，**没有 Windows 真机跑过**。

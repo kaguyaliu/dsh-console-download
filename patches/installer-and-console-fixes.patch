@@ -1,6 +1,6 @@
 diff -ruN '--exclude=*.png' a/bootstrap.ps1 b/bootstrap.ps1
 --- a/bootstrap.ps1	2026-12-10 23:59:43.000000000 +0800
-+++ b/bootstrap.ps1	2026-12-12 00:39:56.165566242 +0800
++++ b/bootstrap.ps1	2026-12-12 00:45:11.816725299 +0800
 @@ -4,6 +4,11 @@
  )
  
@@ -25,9 +25,12 @@ diff -ruN '--exclude=*.png' a/bootstrap.ps1 b/bootstrap.ps1
      }
  
      if (Test-Path $Dest) { Remove-Item $Dest -Recurse -Force }
-@@ -73,14 +81,21 @@
+@@ -72,15 +80,25 @@
+ 
  Write-Host "[bootstrap] 安装 dsh-console..."
  & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Self "install.ps1")
++# 以前这里不看退出码：install.ps1 崩了脚本照样往下走，最后报"完成"。
++if ($LASTEXITCODE -ne 0) { throw "安装控制台失败（install.ps1 退出码 $LASTEXITCODE）" }
  
 -$Console = Join-Path $env:LOCALAPPDATA "dsh-console\dsh-console.cmd"
 +# 与 install.ps1 保持同一套目录规则
@@ -38,6 +41,7 @@ diff -ruN '--exclude=*.png' a/bootstrap.ps1 b/bootstrap.ps1
 +$Console = Join-Path $Prefix "dsh-console.cmd"
  Write-Host "[bootstrap] 安装 DSH、pnpm 和推荐插件（需要联网，可能需要几分钟）..."
  & $Console setup
++if ($LASTEXITCODE -ne 0) { throw "安装 DeepSeek Harness / 插件失败（退出码 $LASTEXITCODE）" }
  
  if (-not $NoStart) {
      Write-Host "[bootstrap] 启动控制台..."
@@ -49,7 +53,7 @@ diff -ruN '--exclude=*.png' a/bootstrap.ps1 b/bootstrap.ps1
      $Config = $null
      for ($i = 0; $i -lt 40; $i++) {
          if (Test-Path $ConfigFile) {
-@@ -94,7 +109,9 @@
+@@ -94,7 +112,9 @@
      if ($Config) {
          Start-Process "http://127.0.0.1:$($Config.consolePort)/?token=$($Config.token)"
      } else {
@@ -62,7 +66,7 @@ diff -ruN '--exclude=*.png' a/bootstrap.ps1 b/bootstrap.ps1
  
 diff -ruN '--exclude=*.png' a/bootstrap.sh b/bootstrap.sh
 --- a/bootstrap.sh	2026-12-10 23:59:43.000000000 +0800
-+++ b/bootstrap.sh	2026-12-12 00:39:56.165566242 +0800
++++ b/bootstrap.sh	2026-12-12 00:45:11.816725299 +0800
 @@ -37,21 +37,63 @@
      aarch64|arm64) NODE_ARCH="arm64" ;;
      *) fail "不支持的 CPU 架构: $ARCH" ;;
@@ -185,9 +189,33 @@ diff -ruN '--exclude=*.png' a/bootstrap.sh b/bootstrap.sh
    say "未启动控制台（--no-start），可稍后运行: dsh-console"
 diff -ruN '--exclude=*.png' a/CHANGELOG.md b/CHANGELOG.md
 --- a/CHANGELOG.md	1970-01-01 07:30:00.000000000 +0730
-+++ b/CHANGELOG.md	2026-12-12 00:39:56.165566242 +0800
-@@ -0,0 +1,306 @@
++++ b/CHANGELOG.md	2026-12-12 00:45:11.816725299 +0800
+@@ -0,0 +1,330 @@
 +# 更新日志
++
++## 1.7.5
++
++Windows 的安装器从"控制台窗口"换成了真正的图形向导：欢迎 → 选目录 → 勾选项 → 进度（带实时日志）→ 完成。卸载同样有界面，从「设置 → 应用」或开始菜单都能进。
++
++### 新增
++
++- **图形安装向导**（NSIS，简体中文界面）
++  - 可选安装目录，默认 `%LOCALAPPDATA%\dsh-console`
++  - 选项页：是否顺便装 DeepSeek Harness / pnpm / 推荐插件、是否创建桌面快捷方式、完成后是否启动
++  - 进度页实时显示脚本输出（下载 Node、npm 安装这些都在"详情"里滚）
++  - 装完注册到「设置 → 应用 → 已安装的应用」，带版本号、发布者、占用大小
++- **图形卸载向导**：先列清楚会删什么，再给两个选项——保留 DeepSeek Harness、保留配置与会话数据（默认都保留）
++- 静默安装：`setup.exe /S`（NSIS 标准）、`/D=路径` 指定目录；旧参数 `-dir <目录>`、`-no-start` 也继续认
++
++### 修复
++
++- **从安装目录里重跑 `install.ps1` 会崩**。图形安装器先把文件铺到目标目录，再调脚本；脚本发现自己和目标是同一处，`Copy-Item` 会报"无法覆盖自身"，整个安装失败。现在同目录直接跳过复制，只建命令行入口和 PATH。
++- **`uninstall.ps1` 不认自定义目录**。它把 `%LOCALAPPDATA%\dsh-console` 写死，用 `-dir` 装到别处时卸载会找不到程序；同时配置目录也跟随 `DSH_CONSOLE_HOME`。
++- **`bootstrap.ps1` 不看子步骤退出码**。`install.ps1` 失败后脚本照样往下走，最后报"完成"。现在失败即抛错，安装器能把真实退出码显示出来。
++
++### 测试
++
++用例 88 → 90：`install.ps1` 必须有同目录跳过逻辑、`bootstrap.ps1` 必须检查 `$LASTEXITCODE`。
 +
 +## 1.7.4
 +
@@ -495,13 +523,13 @@ diff -ruN '--exclude=*.png' a/CHANGELOG.md b/CHANGELOG.md
 +- 一键配置增加环境自检、可选跳过推荐插件、失败自动重试、profile 备份
 diff -ruN '--exclude=*.png' a/dsh-console.js b/dsh-console.js
 --- a/dsh-console.js	2026-12-10 23:59:43.000000000 +0800
-+++ b/dsh-console.js	2026-12-12 00:39:56.165566242 +0800
++++ b/dsh-console.js	2026-12-12 00:45:11.818725288 +0800
 @@ -19,9 +19,10 @@
  const crypto = require("crypto");
  const { spawn, spawnSync } = require("child_process");
  
 -const VERSION = "1.6.3";
-+const VERSION = "1.7.4";
++const VERSION = "1.7.5";
  const PNPM_VERSION = "9.15.9";
  const IS_WIN = process.platform === "win32";
 +const IS_MAC = process.platform === "darwin";
@@ -2321,7 +2349,7 @@ diff -ruN '--exclude=*.png' a/dsh-console.js b/dsh-console.js
    HOME,
 diff -ruN '--exclude=*.png' a/install.command b/install.command
 --- a/install.command	1970-01-01 07:30:00.000000000 +0730
-+++ b/install.command	2026-12-12 00:39:56.166566236 +0800
++++ b/install.command	2026-12-12 00:45:11.817725293 +0800
 @@ -0,0 +1,17 @@
 +#!/bin/sh
 +# macOS 双击入口：Finder 里双击本文件会在「终端」中跑一遍 bootstrap.sh。
@@ -2342,7 +2370,7 @@ diff -ruN '--exclude=*.png' a/install.command b/install.command
 +read -r _ || true
 diff -ruN '--exclude=*.png' a/install.ps1 b/install.ps1
 --- a/install.ps1	2026-12-10 23:59:43.000000000 +0800
-+++ b/install.ps1	2026-12-12 00:39:56.166566236 +0800
++++ b/install.ps1	2026-12-12 00:45:11.817725293 +0800
 @@ -5,7 +5,11 @@
  
  $ErrorActionPreference = "Stop"
@@ -2356,17 +2384,36 @@ diff -ruN '--exclude=*.png' a/install.ps1 b/install.ps1
  $NodeCmd = Get-Command node -ErrorAction SilentlyContinue
  if (-not $NodeCmd) {
      throw "未找到 Node.js。请先安装 Node.js 24.9+（DeepSeek Harness 需要）"
-@@ -18,19 +22,19 @@
+@@ -18,19 +22,27 @@
  
  Write-Host "[dsh-console] 安装到 $Target"
  New-Item -ItemType Directory -Force -Path $Target | Out-Null
 -foreach ($File in @("dsh-console.js", "ui.html", "package.json", "README.md", "LICENSE")) {
-+foreach ($File in @("dsh-console.js", "ui.html", "package.json", "README.md", "LICENSE", "uninstall.ps1", "uninstall.sh")) {
-     $Source = Join-Path $Self $File
-     if (Test-Path $Source) {
-         Copy-Item $Source (Join-Path $Target $File) -Force
+-    $Source = Join-Path $Self $File
+-    if (Test-Path $Source) {
+-        Copy-Item $Source (Join-Path $Target $File) -Force
++
++# 图形安装器会把文件直接铺到目标目录，然后在这里跑一遍；此时源和目标是同一处，
++# Copy-Item 会报"无法覆盖自身"整个安装失败。同目录就直接跳过复制。
++$SameDir = [string]::Equals([IO.Path]::GetFullPath($Self), [IO.Path]::GetFullPath($Target), "OrdinalIgnoreCase")
++if ($SameDir) {
++    Write-Host "[dsh-console] 已在安装目录内运行，跳过文件复制"
++} else {
++    foreach ($File in @("dsh-console.js", "ui.html", "package.json", "README.md", "LICENSE", "uninstall.ps1", "uninstall.sh")) {
++        $Source = Join-Path $Self $File
++        if (Test-Path $Source) {
++            Copy-Item $Source (Join-Path $Target $File) -Force
++        }
++    }
++    # 先删后拷。Copy-Item -Recurse 到已存在的目录会拷成 presets\presets，升级后插件清单就失效了
++    foreach ($Dir in @("presets", "assets")) {
++        $From = Join-Path $Self $Dir
++        if (-not (Test-Path $From)) { continue }
++        $To = Join-Path $Target $Dir
++        if (Test-Path $To) { Remove-Item $To -Recurse -Force }
++        Copy-Item $From $To -Recurse -Force
      }
- }
+-}
 -$PresetDir = Join-Path $Self "presets"
 -if (Test-Path $PresetDir) {
 -    Copy-Item $PresetDir (Join-Path $Target "presets") -Recurse -Force
@@ -2374,17 +2421,10 @@ diff -ruN '--exclude=*.png' a/install.ps1 b/install.ps1
 -$AssetsDir = Join-Path $Self "assets"
 -if (Test-Path $AssetsDir) {
 -    Copy-Item $AssetsDir (Join-Path $Target "assets") -Recurse -Force
-+# 先删后拷。Copy-Item -Recurse 到已存在的目录会拷成 presets\presets，升级后插件清单就失效了
-+foreach ($Dir in @("presets", "assets")) {
-+    $From = Join-Path $Self $Dir
-+    if (-not (Test-Path $From)) { continue }
-+    $To = Join-Path $Target $Dir
-+    if (Test-Path $To) { Remove-Item $To -Recurse -Force }
-+    Copy-Item $From $To -Recurse -Force
  }
  
  $Wrapper = Join-Path $Target "dsh-console.cmd"
-@@ -49,6 +53,6 @@
+@@ -49,6 +61,6 @@
  
  Write-Host "[dsh-console] 已安装: $Wrapper"
  Write-Host "下一步:"
@@ -2394,7 +2434,7 @@ diff -ruN '--exclude=*.png' a/install.ps1 b/install.ps1
  Write-Host "  3) 打开终端里打印的带 token 地址"
 diff -ruN '--exclude=*.png' a/install.sh b/install.sh
 --- a/install.sh	2026-12-10 23:59:43.000000000 +0800
-+++ b/install.sh	2026-12-12 00:39:56.166566236 +0800
++++ b/install.sh	2026-12-12 00:45:11.817725293 +0800
 @@ -21,13 +21,25 @@
  
  say "安装到 $PREFIX"
@@ -2438,12 +2478,12 @@ diff -ruN '--exclude=*.png' a/install.sh b/install.sh
  say "  3) 打开终端里打印的带 token 地址"
 diff -ruN '--exclude=*.png' a/package.json b/package.json
 --- a/package.json	2026-12-10 23:59:43.000000000 +0800
-+++ b/package.json	2026-12-12 00:39:56.165566242 +0800
++++ b/package.json	2026-12-12 00:45:11.816725299 +0800
 @@ -1,6 +1,6 @@
  {
    "name": "dsh-console",
 -  "version": "1.6.3",
-+  "version": "1.7.4",
++  "version": "1.7.5",
    "description": "Standalone cross-platform console for DeepSeek Harness Web (Windows / Linux / macOS, Node.js only)",
    "bin": {
      "dsh-console": "./dsh-console.js"
@@ -2459,7 +2499,7 @@ diff -ruN '--exclude=*.png' a/package.json b/package.json
      "node": ">=18"
 diff -ruN '--exclude=*.png' a/presets/plugins.json b/presets/plugins.json
 --- a/presets/plugins.json	2026-12-10 23:59:43.000000000 +0800
-+++ b/presets/plugins.json	2026-12-12 00:39:56.166566236 +0800
++++ b/presets/plugins.json	2026-12-12 00:45:11.817725293 +0800
 @@ -7,24 +7,29 @@
        "label": "SkillHub 技能市场"
      },
@@ -2502,7 +2542,7 @@ diff -ruN '--exclude=*.png' a/presets/plugins.json b/presets/plugins.json
        "spec": "@ebony-vinyl/dsh-our-free-model@3.0.1",
 diff -ruN '--exclude=*.png' a/README.md b/README.md
 --- a/README.md	2026-12-10 23:59:43.000000000 +0800
-+++ b/README.md	2026-12-12 00:39:56.166566236 +0800
++++ b/README.md	2026-12-12 00:45:11.817725293 +0800
 @@ -8,33 +8,47 @@
  ## 环境要求
  
@@ -2515,44 +2555,45 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  
 -### Linux / macOS（推荐）
 +按系统选一种方式装。Windows 有单独的 `setup.exe`，不用解压；其他系统用压缩包里的脚本。
- 
--```bash
--# 解压发行包后
--sh bootstrap.sh
--```
-+### Windows
- 
--`bootstrap.sh` 会自动：缺少 Node.js 时下载便携版 → 安装 dsh-console → 安装 DSH / pnpm / 推荐插件 → 启动控制台并尝试打开浏览器。
--只想安装不启动时加 `--no-start`。
-+**最省事：直接下载 `dsh-console-1.7.3-setup.exe` 双击。** 它是一个自包含的安装程序（约 3 MB，内嵌本发行包），不需要先解压、不需要预装 Node.js、不需要开 PowerShell。
- 
--### Windows（推荐）
-+已经下了压缩包的话，双击解压目录里的 **`setup.cmd`** 效果相同。它会自动完成：缺 Node.js 就下载便携版（强制校验 SHA256）→ 安装 dsh-console → 安装 DSH / pnpm / 推荐插件 → 启动控制台并打开浏览器。
 +
-+不想双击，就在 PowerShell 里跑：
- 
- ```powershell
--# 解压发行包后，在 PowerShell 中
- powershell -ExecutionPolicy Bypass -File .\bootstrap.ps1
- ```
- 
--`bootstrap.ps1` 会自动完成同样的流程（缺少 Node 时下载便携版），并提供 `-NoStart` 参数。
++### Windows
++
++**下载 `dsh-console-1.7.5-setup.exe` 双击，按向导走。** 欢迎页 → 选目录 → 勾选项 → 进度 → 完成。不需要预装 Node.js，不需要开 PowerShell。
++
++向导里可选：是否顺便装 DeepSeek Harness、pnpm 与推荐插件（不勾就只装控制台本体）、是否创建桌面快捷方式、完成后是否启动。进度页会实时滚动脚本输出，卡住时能看到卡在哪一步。
++
++卸载：从「设置 → 应用 → 已安装的应用 → DSH Console」，或开始菜单「DSH Console → 卸载 DSH Console」。卸载向导先列清楚要删什么，再让你决定是否保留 dsh、是否连会话数据一起删。
++
++想用命令行：`setup.exe /S`（静默）、`/D=路径`（装到指定目录），旧参数 `-dir <目录>`、`-no-start` 也认。
++
++已经下了压缩包的话，双击 `setup.cmd` 也能装，就是没有界面。
++
 +### macOS
 +
 +双击解压目录里的 **`install.command`**。它会打开「终端」并把同样的流程跑一遍。
 +
 +如果提示「无法打开，因为无法验证开发者」，右键点它选「打开」，或在终端里执行一次：
-+
-+```bash
+ 
+ ```bash
+-# 解压发行包后
+-sh bootstrap.sh
 +chmod +x install.command bootstrap.sh
-+```
-+
+ ```
+ 
+-`bootstrap.sh` 会自动：缺少 Node.js 时下载便携版 → 安装 dsh-console → 安装 DSH / pnpm / 推荐插件 → 启动控制台并尝试打开浏览器。
+-只想安装不启动时加 `--no-start`。
+-
+-### Windows（推荐）
 +### Linux
-+
+ 
+-```powershell
+-# 解压发行包后，在 PowerShell 中
+-powershell -ExecutionPolicy Bypass -File .\bootstrap.ps1
 +```bash
 +sh bootstrap.sh
-+```
-+
+ ```
+ 
+-`bootstrap.ps1` 会自动完成同样的流程（缺少 Node 时下载便携版），并提供 `-NoStart` 参数。
 +`bootstrap.sh` 会自动：缺少 Node.js 时下载便携版（强制校验 SHA256）→ 安装 dsh-console →
 +安装 DSH / pnpm / 推荐插件 → 启动控制台并尝试打开浏览器。只想安装不启动时加 `--no-start`。
  
@@ -2577,8 +2618,7 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  ![插件页](docs/screenshots/plugins.png)
  
 -深色模式与移动端同样支持，更多截图见 [SCREENSHOTS.md](SCREENSHOTS.md)。
-+深色模式与移动端同样支持：
- 
+-
 -## 1.6.0 更新与向导
 -
 -- 自动更新策略可选：强制自动 / 提示后更新
@@ -2596,10 +2636,11 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
 -- 安装器与启动快捷方式不再写死 Node 绝对路径
 -
 -## 自动更新
-+![深色模式](docs/screenshots/dark.png)
++深色模式与移动端同样支持：
  
 -控制台启动后会自动检查公开发行仓库的最新 Release，发现新版本时强制下载、校验、替换并重启，无需手动确认。更新源仅指向公开下载仓库，不包含源代码仓库。调试时可用 `DSH_CONSOLE_DISABLE_UPDATE=1` 临时关闭。
--
++![深色模式](docs/screenshots/dark.png)
+ 
 -## 发行版下载
 -
 -安装包与自动更新仓库：https://gitee.com/kaguyaliu/dsh-console-download
@@ -2738,7 +2779,7 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  - 辉夜
 diff -ruN '--exclude=*.png' a/setup.cmd b/setup.cmd
 --- a/setup.cmd	1970-01-01 07:30:00.000000000 +0730
-+++ b/setup.cmd	2026-12-12 00:39:56.166566236 +0800
++++ b/setup.cmd	2026-12-12 00:45:11.817725293 +0800
 @@ -0,0 +1,29 @@
 +@echo off
 +chcp 65001 >nul
@@ -2771,8 +2812,8 @@ diff -ruN '--exclude=*.png' a/setup.cmd b/setup.cmd
 +pause
 diff -ruN '--exclude=*.png' a/test/console.test.js b/test/console.test.js
 --- a/test/console.test.js	1970-01-01 07:30:00.000000000 +0730
-+++ b/test/console.test.js	2026-12-12 00:39:56.165566242 +0800
-@@ -0,0 +1,1104 @@
++++ b/test/console.test.js	2026-12-12 00:45:11.816725299 +0800
+@@ -0,0 +1,1117 @@
 +#!/usr/bin/env node
 +/**
 + * DSH Console 测试套件。
@@ -3877,9 +3918,22 @@ diff -ruN '--exclude=*.png' a/test/console.test.js b/test/console.test.js
 +    }
 +  });
 +});
++
++describe("图形安装器依赖的两处脚本行为", () => {
++  const read = (name) => fs.readFileSync(path.join(APP, name), "utf8");
++
++  test("install.ps1 在源与目标同目录时跳过复制", () => {
++    // 图形安装器先把文件铺到目标目录再调脚本，不跳过就会 Copy-Item 自身而失败
++    assert.match(read("install.ps1"), /\$SameDir/);
++  });
++
++  test("bootstrap.ps1 检查子步骤退出码", () => {
++    assert.match(read("bootstrap.ps1"), /\$LASTEXITCODE/, "失败被吞掉时安装器只能报成功");
++  });
++});
 diff -ruN '--exclude=*.png' a/ui.html b/ui.html
 --- a/ui.html	2026-12-10 23:59:43.000000000 +0800
-+++ b/ui.html	2026-12-12 00:39:56.166566236 +0800
++++ b/ui.html	2026-12-12 00:45:11.817725293 +0800
 @@ -707,9 +707,16 @@
    "use strict";
  
@@ -3985,8 +4039,8 @@ diff -ruN '--exclude=*.png' a/ui.html b/ui.html
        return api("/api/config", { method: "POST", body: proxyBody() })
 diff -ruN '--exclude=*.png' a/uninstall.ps1 b/uninstall.ps1
 --- a/uninstall.ps1	2026-12-10 23:59:43.000000000 +0800
-+++ b/uninstall.ps1	2026-12-12 00:39:56.166566236 +0800
-@@ -1,18 +1,143 @@
++++ b/uninstall.ps1	2026-12-12 00:45:11.817725293 +0800
+@@ -1,18 +1,150 @@
 -﻿# dsh-console Windows 卸载脚本
 +﻿# dsh-console 卸载向导（Windows）
 +#
@@ -4002,11 +4056,19 @@ diff -ruN '--exclude=*.png' a/uninstall.ps1 b/uninstall.ps1
 +)
 +
  $ErrorActionPreference = "Stop"
- $Target = Join-Path $env:LOCALAPPDATA "dsh-console"
+-$Target = Join-Path $env:LOCALAPPDATA "dsh-console"
 -$Node = (Get-Command node -ErrorAction SilentlyContinue).Source
 -if ($Node -and (Test-Path (Join-Path $Target "dsh-console.js"))) {
 -    & $Node (Join-Path $Target "dsh-console.js") uninstall-service | Out-Null
-+$ConsoleHome = Join-Path $env:USERPROFILE ".dsh-console"
++# 安装目录与安装脚本保持一致：优先 DSH_CONSOLE_PREFIX
++$Target = $env:DSH_CONSOLE_PREFIX
++if ([string]::IsNullOrWhiteSpace($Target)) {
++    $Target = Join-Path $env:LOCALAPPDATA "dsh-console"
++}
++$ConsoleHome = $env:DSH_CONSOLE_HOME
++if ([string]::IsNullOrWhiteSpace($ConsoleHome)) {
++    $ConsoleHome = Join-Path $env:USERPROFILE ".dsh-console"
++}
 +$DshHome = Join-Path $env:USERPROFILE ".dsh"
 +
 +function Say($Message) { Write-Host "[dsh-console] $Message" }
@@ -4048,17 +4110,17 @@ diff -ruN '--exclude=*.png' a/uninstall.ps1 b/uninstall.ps1
 +    Say "已移除开机启动项"
 +} else {
 +    Say "没有找到开机启动项"
- }
- 
++}
++
 +# ---------- 3) 停控制台进程（按命令行精确比对本目录的脚本，不按进程名乱杀） ----------
 +$Stopped = 0
 +foreach ($Proc in Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue) {
 +    if ($Proc.CommandLine -and $Proc.CommandLine -like "*$Target\dsh-console.js*") {
 +        try { Stop-Process -Id $Proc.ProcessId -Force -ErrorAction Stop; $Stopped++ } catch { }
 +    }
-+}
+ }
 +if ($Stopped -gt 0) { Say "已停止 $Stopped 个控制台进程" } else { Say "没有正在运行的控制台进程" }
-+
+ 
 +# ---------- 4) 停 DSH 进程并卸载 npm 全局包 ----------
 +if (-not $KeepDsh) {
 +    $DshStopped = 0
@@ -4140,7 +4202,7 @@ diff -ruN '--exclude=*.png' a/uninstall.ps1 b/uninstall.ps1
 +Say "卸载完成"
 diff -ruN '--exclude=*.png' a/uninstall.sh b/uninstall.sh
 --- a/uninstall.sh	2026-12-10 23:59:43.000000000 +0800
-+++ b/uninstall.sh	2026-12-12 00:39:56.166566236 +0800
++++ b/uninstall.sh	2026-12-12 00:45:11.817725293 +0800
 @@ -1,13 +1,150 @@
  #!/bin/sh
 -# dsh-console Linux/macOS 卸载脚本

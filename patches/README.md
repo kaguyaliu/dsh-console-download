@@ -2,9 +2,9 @@
 
 ## installer-and-console-fixes.patch
 
-从 1.6.3 发行包到 1.7.4 的全部源码改动，11 轮复查累积：涉及 15 个文件、4297 行 diff，测试从 0 个用例长到 88 个。
+从 1.6.3 发行包到 1.7.5 的全部源码改动，12 轮复查累积：涉及 15 个文件、4359 行 diff，测试从 0 个用例长到 90 个。
 
-覆盖的版本：1.6.4–1.7.4（1.7.1 只改文档；1.7.2 补双击安装入口；1.7.3 恢复 Windows exe 安装器；1.7.4 让 Windows 脚本与 exe 支持自定义目录）。安装器源码在 `installer/`，不属于发行包。打出来的就是 1.7.4 的完整源码树；仓库里的发行包已验证可以由此逐字节重建（图片除外，diff 不含二进制）。
+覆盖的版本：1.6.4–1.7.5（1.7.1 只改文档；1.7.2 补双击安装入口；1.7.3/1.7.4 恢复并完善 exe；1.7.5 换成图形安装/卸载向导）。安装器源码在 `installer/`，不属于发行包。打出来的就是 1.7.5 的完整源码树；仓库里的发行包已验证可以由此逐字节重建（图片除外，diff 不含二进制）。
 
 应用方式：
 
@@ -19,7 +19,7 @@ patch -p1 < ../patches/installer-and-console-fixes.patch
 主要改动：
 
 **安装入口**
-- `install.ps1` / `bootstrap.ps1`：支持 `DSH_CONSOLE_PREFIX`（与 `install.sh` 同名同义），配置路径跟随 `DSH_CONSOLE_HOME`
+- `install.ps1` / `bootstrap.ps1` / `uninstall.ps1`：支持 `DSH_CONSOLE_PREFIX`（与 `install.sh` 同名同义），配置路径跟随 `DSH_CONSOLE_HOME`；同目录重跑不再因自我复制失败；子步骤失败会中断而不是继续报成功
 - `setup.cmd`：Windows 双击跑 bootstrap.ps1，结束后停住显示结果
 - `install.command`：macOS 双击在终端跑 bootstrap.sh
 - `bootstrap.sh`：地址从 `config.json` 读实际端口与 token（不再写死 3088）、启动失败打印日志并退出 1、`xdg-open` 放后台、日志跟着 `DSH_CONSOLE_HOME` 走

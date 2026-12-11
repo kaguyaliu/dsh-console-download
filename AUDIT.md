@@ -937,3 +937,52 @@ dsh-console-1.6.3-linux-x64-installer -dir <目录> -no-start -yes
 ### 24.4 仍然没验证的
 
 Windows 真机。`DSH_CONSOLE_PREFIX` 本身是普通环境变量，没有平台特殊行为；但"PowerShell 读环境变量 → 装到该目录 → 快捷方式指向新目录"这条链只有代码层依据。等有 Windows 时，先跑 `-dry-run` 看解包是否正常，再用 `-dir` 装到非默认目录验证一次。
+
+## 二十五、Windows 图形安装/卸载向导（2026-12-12，产出 1.7.5）
+
+1.7.3/1.7.4 的 exe 是控制台程序：双击出来一个黑窗口。用户要的是有界面的向导，所以这一轮换成 NSIS 做的图形安装器，卸载也是图形界面。
+
+### 25.1 为什么用 NSIS
+
+| 方案 | 问题 |
+|---|---|
+| Go + Win32 手写界面 | 完全可控，但控件布局、字体、DPI 都得手写；在 Linux 上编译得出、看不到效果，改一次赌一次 |
+| Go + GUI 第三方库 | 需要 cgo/mingw 交叉编译，环境依赖重 |
+| HTML + WebView2 | 依赖目标机有 WebView2 运行时，还得处理 COM |
+| **NSIS** | 成熟的 Windows 安装器框架，自带向导页面/卸载程序/控制面板集成，Linux 上 `makensis` 直接交叉编译 |
+
+NSIS 的代价是界面是经典样式（不是网页那种现代感），但换来的是：向导、卸载项、静默安装、`/D=` 目录参数全都是框架提供的，不用自己实现一遍再承担未验证的风险。
+
+### 25.2 安装器做什么
+
+界面之外只做"铺地板"：解包 27 个文件到目标目录、建快捷方式、写 `HKCU\...\Uninstall\DSHConsole`、把脚本输出实时滚到详情框。
+
+真正的安装仍然由包里的脚本完成，双方只通过一个约定通信：`SetEnvironmentVariable("DSH_CONSOLE_PREFIX", $INSTDIR)`。
+
+页面：欢迎 → 选择目录（默认 `%LOCALAPPDATA%\dsh-console`）→ 选项（是否装 dsh/pnpm/插件、是否建桌面快捷方式、完成后是否启动）→ 进度（实时日志）→ 完成。
+
+卸载页：先列出将删除的内容，再给两个复选框——保留 DeepSeek Harness（默认勾选）、连配置与会话数据一起删（默认不勾），然后把选择翻译成 `uninstall.ps1 -Yes [-KeepDsh|-Purge]`。
+
+### 25.3 顺带修掉的四个真问题
+
+1. **`install.ps1` 在安装目录内重跑会崩**。图形安装器先把文件铺到 `$INSTDIR` 再调脚本，脚本的 `$Self` 与 `$Target` 是同一处，`Copy-Item` 报"无法覆盖自身"，整个安装失败。加了同目录判断，跳过复制、只建入口。
+2. **`uninstall.ps1` 不认自定义目录**。`$Target` 写死 `%LOCALAPPDATA%`，用 `-dir` 装到别处后卸载会找不到程序。现在读 `DSH_CONSOLE_PREFIX`；配置目录也跟随 `DSH_CONSOLE_HOME`。
+3. **`bootstrap.ps1` 吞掉子步骤失败**。`install.ps1` 或 `setup` 失败后脚本照常往下走，最后打印"完成"，安装器拿到退出码 0，用户以为装好了。现在检查 `$LASTEXITCODE` 并抛错。
+4. **静默安装会被弹窗卡死**。两处 `MessageBox` 缺 `/SD IDOK`，`/S` 模式下无人点击就永远停在那里。
+
+### 25.4 能验证到什么程度
+
+没有 Windows 真机，所以做了三层替代验证：
+
+1. **编译层**：`makensis` 无警告通过；产物 `PE32 executable (GUI)`，`Subsystem = Windows GUI`——不会是控制台窗口。
+2. **内容层**：`7z l` 列出 exe 内的文件，与发行包 27 个文件逐一比对，**文件名完全一致**，含 `setup.cmd`、`install.command`、`uninstall.ps1`、`dsh-console.js`、`test/console.test.js`。空目录（`assets/`、`docs/`）由安装器 `CreateDirectory` 补建。
+3. **脚本层**：新增两条用例（90 通过）——`install.ps1` 必须含同目录跳过逻辑、`bootstrap.ps1` 必须检查 `$LASTEXITCODE`。
+
+做不到的：界面实际渲染、点击流程、`nsExec` 与 PowerShell 的交互、卸载时删除自身目录的行为。这些只能在 Windows 上跑。
+
+### 25.5 发布
+
+- 1.7.5：tar 1219980 B / zip 1226934 B / **setup.exe 1335832 B**（lzma 整包压缩，比上一版 Go 版 3.3 MB 小一半多）。
+- `SHA256SUMS` 29 行，签名与 `verify` 通过。
+- 安装器源码：`installer/nsis/setup.nsi` + `installer/build-installer.sh`；Go 版源码从仓库移除（1.7.3/1.7.4 的 Release 里仍可下载那个产物）。
+- 参数兼容：`/S`、`/D=路径`、`-dir <目录>`、`-no-start`。
