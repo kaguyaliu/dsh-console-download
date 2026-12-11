@@ -1,6 +1,6 @@
-diff -ruN a/bootstrap.ps1 b/bootstrap.ps1
---- a/bootstrap.ps1	2026-12-11 12:52:36.398139042 +0800
-+++ b/bootstrap.ps1	2026-12-11 12:52:36.411139084 +0800
+diff -ruN '--exclude=*.png' a/bootstrap.ps1 b/bootstrap.ps1
+--- a/bootstrap.ps1	2026-12-10 23:59:43.000000000 +0800
++++ b/bootstrap.ps1	2026-12-11 13:25:28.057412141 +0800
 @@ -4,6 +4,11 @@
  )
  
@@ -25,9 +25,9 @@ diff -ruN a/bootstrap.ps1 b/bootstrap.ps1
      }
  
      if (Test-Path $Dest) { Remove-Item $Dest -Recurse -Force }
-diff -ruN a/bootstrap.sh b/bootstrap.sh
---- a/bootstrap.sh	2026-12-11 12:52:36.398139042 +0800
-+++ b/bootstrap.sh	2026-12-11 12:52:36.409139078 +0800
+diff -ruN '--exclude=*.png' a/bootstrap.sh b/bootstrap.sh
+--- a/bootstrap.sh	2026-12-10 23:59:43.000000000 +0800
++++ b/bootstrap.sh	2026-12-11 13:25:28.055412147 +0800
 @@ -37,21 +37,63 @@
      aarch64|arm64) NODE_ARCH="arm64" ;;
      *) fail "不支持的 CPU 架构: $ARCH" ;;
@@ -99,11 +99,24 @@ diff -ruN a/bootstrap.sh b/bootstrap.sh
    fi
    NODE_BIN="$NODE_DIR/bin"
    say "已准备 Node.js $NODE_VERSION"
-diff -ruN a/CHANGELOG.md b/CHANGELOG.md
+diff -ruN '--exclude=*.png' a/CHANGELOG.md b/CHANGELOG.md
 --- a/CHANGELOG.md	1970-01-01 07:30:00.000000000 +0730
-+++ b/CHANGELOG.md	2026-12-11 12:52:36.408139075 +0800
-@@ -0,0 +1,207 @@
++++ b/CHANGELOG.md	2026-12-11 13:25:28.055412147 +0800
+@@ -0,0 +1,238 @@
 +# 更新日志
++
++## 1.7.1
++
++只改说明书，程序一行没动。但这版值得单独发一次：包里的 README 是会被安装进程序目录的，用户 `cat` 到的就是它。
++
++### 修复
++
++- **包里 README 链接到不存在的文件**。截图章节末尾写着"更多截图见 SCREENSHOTS.md"，包里根本没有这个文件（它在仓库根目录，没进包）。现在直接指向 `docs/screenshots/`，并补了两张图。
++- **包里 README 教人跑 `sh build.sh`**。构建脚本只在源码仓库里，下载包没有。这一节改成"发行包由源码仓库构建"，不再给一条跑不通的命令。
++- **两节版本历史夹在 README 中间**（"1.6.0 更新与向导"、"1.5.0 安装修复"），读起来像是当前版本的功能。移到本文件末尾"更早的版本"。
++- **README 说自动更新"强制下载、无需确认"**。1.6.0 起策略可选（`force` / `notify`），1.6.4 起强制验签。已按现状重写，并补上两个开关环境变量。
++- **命令行示例漏了 `doctor`、`diagnostics`、`setup`、`install-dsh`、`plugins-update`、`version`**，补齐。
++- **开机自启只提了 Linux 和 Windows**，漏掉 macOS 的 LaunchAgent（`io.dsh.console`）。
 +
 +## 1.7.0
 +
@@ -310,16 +323,33 @@ diff -ruN a/CHANGELOG.md b/CHANGELOG.md
 +## 1.6.3
 +
 +- 首个带自动更新的版本。
-\ No newline at end of file
-diff -ruN a/dsh-console.js b/dsh-console.js
---- a/dsh-console.js	2026-12-11 12:52:36.398139042 +0800
-+++ b/dsh-console.js	2026-12-11 12:52:36.411139084 +0800
++
++## 更早的版本（1.5.0 / 1.6.0）
++
++1.5.0 —— 安装修复
++
++- 三个 PowerShell 脚本改为 UTF-8 with BOM，兼容 Windows PowerShell 5.1
++- pnpm 固定 9.15.9，并写入 profile `.npmrc` 解决 workspace root 限制
++- 优先复用本地 pnpm
++- SkillHub、免费模型改用 npm 官方包
++- setup 增加入口文件校验；Node 下载增加 SHA256 与镜像回退
++- 安装器与启动快捷方式不再写死 Node 绝对路径
++
++1.6.0 —— 更新与向导
++
++- 自动更新策略可选：强制自动 / 提示后更新
++- 设置页支持检查更新、立即更新、回滚上一版本
++- 更新前完整备份（程序、presets、assets、配置）
++- 一键配置增加环境自检、可选跳过推荐插件、失败自动重试、profile 备份
+diff -ruN '--exclude=*.png' a/dsh-console.js b/dsh-console.js
+--- a/dsh-console.js	2026-12-10 23:59:43.000000000 +0800
++++ b/dsh-console.js	2026-12-11 13:25:28.053412153 +0800
 @@ -19,9 +19,10 @@
  const crypto = require("crypto");
  const { spawn, spawnSync } = require("child_process");
  
 -const VERSION = "1.6.3";
-+const VERSION = "1.7.0";
++const VERSION = "1.7.1";
  const PNPM_VERSION = "9.15.9";
  const IS_WIN = process.platform === "win32";
 +const IS_MAC = process.platform === "darwin";
@@ -2137,9 +2167,9 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    CONFIG_FILE,
    LOG_FILE,
    HOME,
-diff -ruN a/install.ps1 b/install.ps1
---- a/install.ps1	2026-12-11 12:52:36.398139042 +0800
-+++ b/install.ps1	2026-12-11 12:52:36.408139075 +0800
+diff -ruN '--exclude=*.png' a/install.ps1 b/install.ps1
+--- a/install.ps1	2026-12-10 23:59:43.000000000 +0800
++++ b/install.ps1	2026-12-11 13:25:28.054412150 +0800
 @@ -18,19 +18,19 @@
  
  Write-Host "[dsh-console] 安装到 $Target"
@@ -2176,9 +2206,9 @@ diff -ruN a/install.ps1 b/install.ps1
 +Write-Host "  1) 安装 DeepSeek Harness: npm install -g @deepseek-ai/dsh@latest"
  Write-Host "  2) 新开终端运行: dsh-console"
  Write-Host "  3) 打开终端里打印的带 token 地址"
-diff -ruN a/install.sh b/install.sh
---- a/install.sh	2026-12-11 12:52:36.398139042 +0800
-+++ b/install.sh	2026-12-11 12:52:36.409139078 +0800
+diff -ruN '--exclude=*.png' a/install.sh b/install.sh
+--- a/install.sh	2026-12-10 23:59:43.000000000 +0800
++++ b/install.sh	2026-12-11 13:25:28.055412147 +0800
 @@ -21,13 +21,25 @@
  
  say "安装到 $PREFIX"
@@ -2220,14 +2250,14 @@ diff -ruN a/install.sh b/install.sh
 +say "  1) 安装 DeepSeek Harness: npm install -g @deepseek-ai/dsh@latest"
  say "  2) 启动控制台: dsh-console"
  say "  3) 打开终端里打印的带 token 地址"
-diff -ruN a/package.json b/package.json
---- a/package.json	2026-12-11 12:52:36.396139036 +0800
-+++ b/package.json	2026-12-11 12:52:36.409139078 +0800
+diff -ruN '--exclude=*.png' a/package.json b/package.json
+--- a/package.json	2026-12-10 23:59:43.000000000 +0800
++++ b/package.json	2026-12-11 13:25:28.055412147 +0800
 @@ -1,6 +1,6 @@
  {
    "name": "dsh-console",
 -  "version": "1.6.3",
-+  "version": "1.7.0",
++  "version": "1.7.1",
    "description": "Standalone cross-platform console for DeepSeek Harness Web (Windows / Linux / macOS, Node.js only)",
    "bin": {
      "dsh-console": "./dsh-console.js"
@@ -2241,9 +2271,9 @@ diff -ruN a/package.json b/package.json
    ],
    "engines": {
      "node": ">=18"
-diff -ruN a/presets/plugins.json b/presets/plugins.json
---- a/presets/plugins.json	2026-12-11 12:52:36.398139042 +0800
-+++ b/presets/plugins.json	2026-12-11 12:52:36.409139078 +0800
+diff -ruN '--exclude=*.png' a/presets/plugins.json b/presets/plugins.json
+--- a/presets/plugins.json	2026-12-10 23:59:43.000000000 +0800
++++ b/presets/plugins.json	2026-12-11 13:25:28.055412147 +0800
 @@ -7,24 +7,29 @@
        "label": "SkillHub 技能市场"
      },
@@ -2284,9 +2314,9 @@ diff -ruN a/presets/plugins.json b/presets/plugins.json
      },
      {
        "spec": "@ebony-vinyl/dsh-our-free-model@3.0.1",
-diff -ruN a/README.md b/README.md
---- a/README.md	2026-12-11 12:52:36.399139045 +0800
-+++ b/README.md	2026-12-11 12:52:36.409139078 +0800
+diff -ruN '--exclude=*.png' a/README.md b/README.md
+--- a/README.md	2026-12-10 23:59:43.000000000 +0800
++++ b/README.md	2026-12-11 13:25:28.055412147 +0800
 @@ -8,7 +8,7 @@
  ## 环境要求
  
@@ -2296,27 +2326,115 @@ diff -ruN a/README.md b/README.md
  - Windows 10/11、主流 Linux 发行版、macOS
  
  ## 快速开始
-@@ -110,9 +110,31 @@
+@@ -20,8 +20,8 @@
+ sh bootstrap.sh
+ ```
+ 
+-`bootstrap.sh` 会自动：缺少 Node.js 时下载便携版 → 安装 dsh-console → 安装 DSH / pnpm / 推荐插件 → 启动控制台并尝试打开浏览器。
+-只想安装不启动时加 `--no-start`。
++`bootstrap.sh` 会自动：缺少 Node.js 时下载便携版（强制校验 SHA256）→ 安装 dsh-console →
++安装 DSH / pnpm / 推荐插件 → 启动控制台并尝试打开浏览器。只想安装不启动时加 `--no-start`。
+ 
+ ### Windows（推荐）
+ 
+@@ -34,7 +34,7 @@
+ 
+ ### 手动安装
+ 
+-Linux：`sh install.sh` 后运行 `dsh-console`。
++Linux / macOS：`sh install.sh`，然后运行 `dsh-console`。
+ Windows：`powershell -ExecutionPolicy Bypass -File .\install.ps1`，新开终端运行 `dsh-console`。
+ 
+ 控制台启动后会打印类似地址：
+@@ -43,7 +43,7 @@
+ http://127.0.0.1:3088/?token=xxxxxxxx
+ ```
+ 
+-用浏览器打开该地址即可。
++用浏览器打开该地址即可。地址里的 token 就是 API 凭据，别随手发到群里。
+ 
+ ## 界面预览
+ 
+@@ -51,35 +51,11 @@
+ 
+ ![插件页](docs/screenshots/plugins.png)
+ 
+-深色模式与移动端同样支持，更多截图见 [SCREENSHOTS.md](SCREENSHOTS.md)。
++深色模式与移动端同样支持：
+ 
+-## 1.6.0 更新与向导
++![深色模式](docs/screenshots/dark.png)
+ 
+-- 自动更新策略可选：强制自动 / 提示后更新
+-- 设置页支持检查更新、立即更新、回滚上一版本
+-- 更新前完整备份（程序、presets、assets、配置）
+-- 一键配置增加环境自检、可选跳过推荐插件、失败自动重试、profile 备份
+-
+-## 1.5.0 安装修复
+-
+-- 三个 PowerShell 脚本改为 UTF-8 with BOM，兼容 Windows PowerShell 5.1
+-- pnpm 固定 9.15.9，并写入 profile `.npmrc` 解决 workspace root 限制
+-- 优先复用本地 pnpm
+-- SkillHub、免费模型改用 npm 官方包
+-- setup 增加入口文件校验；Node 下载增加 SHA256 与镜像回退
+-- 安装器与启动快捷方式不再写死 Node 绝对路径
+-
+-## 自动更新
+-
+-控制台启动后会自动检查公开发行仓库的最新 Release，发现新版本时强制下载、校验、替换并重启，无需手动确认。更新源仅指向公开下载仓库，不包含源代码仓库。调试时可用 `DSH_CONSOLE_DISABLE_UPDATE=1` 临时关闭。
+-
+-## 发行版下载
+-
+-安装包与自动更新仓库：https://gitee.com/kaguyaliu/dsh-console-download
+-
+-## 捐赠
+-
+-控制台「支持」页内置支付宝 / 微信收款码。
++其余截图（日志、设置、反代、一键配置、手机视图）在 `docs/screenshots/` 目录里。
+ 
+ ## 功能
+ 
+@@ -99,25 +75,54 @@
+ - **新手一键配置**：自动安装 dsh、pnpm 和预置插件（作者自用插件集合）
+ - **开机自启**：
+   - Linux：systemd 用户服务 `dsh-console.service`
++  - macOS：LaunchAgent `io.dsh.console`
+   - Windows：启动文件夹快捷指令
+ 
+ ## 命令行
+ 
+ ```bash
+-dsh-console                 # 启动控制台（默认 127.0.0.1:3088）
++dsh-console                      # 启动控制台（默认 127.0.0.1:3088）
+ dsh-console serve --port 3090
+ dsh-console start|stop|restart
  dsh-console status [--json]
  dsh-console logs [--lines 200]
++dsh-console doctor               # 环境体检：Node / npm / dsh / profile / 端口
++dsh-console diagnostics          # 导出 JSON 诊断
++dsh-console setup                # 一键配置：dsh + pnpm + 推荐插件
++dsh-console install-dsh          # 只装 / 升级 DSH
++dsh-console plugins-update       # 更新已装插件
  dsh-console install-service | uninstall-service
+-dsh-console config          # 打印配置文件路径
 +dsh-console uninstall [--yes] [--keep-dsh] [--purge]
-+                            # 卸载控制台（默认连 @deepseek-ai/dsh 一起卸）
- dsh-console config          # 打印配置文件路径
++                                 # 卸载控制台（默认连 @deepseek-ai/dsh 一起卸）
++dsh-console config               # 打印配置文件路径
++dsh-console version
  ```
  
 +## 卸载
 +
-+装完之后程序目录里就有卸载脚本，三种用法等价（命令行、脚本、Windows 各一份）：
++装完之后程序目录里就有卸载脚本，三种入口等价：
 +
 +```bash
-+dsh-console uninstall          # 交互确认：卸控制台 + DSH，保留配置和会话数据
-+dsh-console uninstall --yes    # 不询问，同上
++dsh-console uninstall              # 交互确认：卸控制台 + DSH，保留配置和会话数据
++dsh-console uninstall --yes        # 不询问，同上
 +dsh-console uninstall --keep-dsh   # 只卸控制台，保留 DSH
 +dsh-console uninstall --purge      # 连 ~/.dsh-console、~/.dsh 和便携 Node/pnpm 一起删
 +
-+sh ~/.local/share/dsh-console/uninstall.sh       # Linux / macOS
-+powershell -File "$env:LOCALAPPDATA\dsh-console\uninstall.ps1"   # Windows
++sh ~/.local/share/dsh-console/uninstall.sh                        # Linux / macOS
++powershell -File "$env:LOCALAPPDATA\dsh-console\uninstall.ps1"    # Windows
 +```
 +
 +卸载会做的事：停掉开机自启（systemd / launchd / 启动文件夹）、停掉正在跑的控制台和 dsh 进程、
@@ -2328,9 +2446,82 @@ diff -ruN a/README.md b/README.md
  ## 配置与数据
  
  - 配置：`~/.dsh-console/config.json`（Windows 为 `%USERPROFILE%\.dsh-console\config.json`）
-diff -ruN a/test/console.test.js b/test/console.test.js
+ - 日志：`~/.dsh-console/dsh-web.log`
+-- 可用环境变量 `DSH_CONSOLE_HOME` 覆盖目录
++- 可用环境变量 `DSH_CONSOLE_HOME` 覆盖目录；配置文件以 `0600` 保存（里面有控制台 token）
+ 
+ ## 新手一键配置（含推荐插件）
+ 
+@@ -128,13 +133,7 @@
+ 3. 初始化 DSH Web profile
+ 4. 安装 `presets/plugins.json` 中的推荐插件（SkillHub、Better Sidebar、Budget、Context、Whale Girl、Popout Sidebar、Our Free Model）
+ 
+-也可以命令行执行：
+-
+-```bash
+-dsh-console setup
+-```
+-
+-需要联网。插件来自 npm / GitHub，安装进度会显示在控制台页面。
++也可以命令行执行 `dsh-console setup`。需要联网，插件来自 npm / GitHub，安装进度会显示在控制台页面。
+ `dsh-brain3d`、`dsh-persistent-self` 是个人本地模块，不属于通用推荐集合，未包含。
+ 
+ ## 反向代理说明
+@@ -148,18 +147,33 @@
+ > 如果 dsh 是外部进程（例如 systemd）托管的，控制台不会改动它，请自行在启动命令里加
+ > `--trusted-host`。
+ 
++## 自动更新
++
++控制台会检查公开发行仓库的最新 Release。发现新版本后按设置页选的策略处理：
++**自动更新**（直接下载、校验、替换并重启）或**提示后更新**（等你点确认）。更新前会备份旧版本，设置页可一键回滚。
++
++从 1.6.4 起更新清单必须通过 Ed25519 签名校验，校验不过就拒绝安装，避免被中间人塞包。
++调试时可以这样临时关掉：
++
++```bash
++DSH_CONSOLE_DISABLE_UPDATE=1 dsh-console        # 完全不检查更新
++DSH_CONSOLE_ALLOW_UNSIGNED_UPDATE=1 dsh-console # 只放行未签名清单（仅本地测试）
++```
++
++不建议长期开着后者——它等于把验签这层防护整个关掉。
++
+ ## 安全
+ 
+ - 控制台默认只监听 `127.0.0.1`，API 需要启动时打印的 token。
++- 配置文件与数据目录分别是 `0600` / `0700`，同机其他用户读不到 token。
+ - 反向代理的 Basic Auth 密码使用 scrypt 加盐存储。
+ - 公网访问请启用 HTTPS，并妥善保管证书私钥。
+ 
+-## 从源码构建发行包
++## 关于这个发行包
+ 
+-```bash
+-sh build.sh
+-# 生成 dist/dsh-console-<version>.tar.gz / .zip 与 SHA256SUMS
+-```
++包里是运行所需的全部文件：程序、界面、安装/卸载脚本、推荐插件清单、截图和这份说明。
++构建脚本不在包内，发行包由源码仓库构建后发布到
++https://gitee.com/kaguyaliu/dsh-console-download 。
+ 
+ ## 与宝塔插件的关系
+ 
+@@ -169,9 +183,11 @@
+ ## 测试
+ 
+ ```bash
+-node --test test/console.test.js
++node --test test/console.test.js   # 或 npm test
+ ```
+ 
++不联网、不需要装 dsh，全程在临时目录里跑。
++
+ ## 作者
+ 
+ - 辉夜
+diff -ruN '--exclude=*.png' a/test/console.test.js b/test/console.test.js
 --- a/test/console.test.js	1970-01-01 07:30:00.000000000 +0730
-+++ b/test/console.test.js	2026-12-11 12:52:36.409139078 +0800
++++ b/test/console.test.js	2026-12-11 13:25:28.055412147 +0800
 @@ -0,0 +1,1068 @@
 +#!/usr/bin/env node
 +/**
@@ -3400,9 +3591,9 @@ diff -ruN a/test/console.test.js b/test/console.test.js
 +    }
 +  });
 +});
-diff -ruN a/ui.html b/ui.html
---- a/ui.html	2026-12-11 12:52:36.398139042 +0800
-+++ b/ui.html	2026-12-11 12:52:36.411139084 +0800
+diff -ruN '--exclude=*.png' a/ui.html b/ui.html
+--- a/ui.html	2026-12-10 23:59:43.000000000 +0800
++++ b/ui.html	2026-12-11 13:25:28.057412141 +0800
 @@ -707,9 +707,16 @@
    "use strict";
  
@@ -3506,9 +3697,9 @@ diff -ruN a/ui.html b/ui.html
      }
      return withBusy(button, function () {
        return api("/api/config", { method: "POST", body: proxyBody() })
-diff -ruN a/uninstall.ps1 b/uninstall.ps1
---- a/uninstall.ps1	2026-12-11 12:52:36.398139042 +0800
-+++ b/uninstall.ps1	2026-12-11 12:52:36.409139078 +0800
+diff -ruN '--exclude=*.png' a/uninstall.ps1 b/uninstall.ps1
+--- a/uninstall.ps1	2026-12-10 23:59:43.000000000 +0800
++++ b/uninstall.ps1	2026-12-11 13:25:28.055412147 +0800
 @@ -1,18 +1,143 @@
 -﻿# dsh-console Windows 卸载脚本
 +﻿# dsh-console 卸载向导（Windows）
@@ -3661,9 +3852,9 @@ diff -ruN a/uninstall.ps1 b/uninstall.ps1
 -Write-Host "[dsh-console] 已卸载（配置和日志保留在 $env:USERPROFILE\.dsh-console）"
 +
 +Say "卸载完成"
-diff -ruN a/uninstall.sh b/uninstall.sh
---- a/uninstall.sh	2026-12-11 12:52:36.398139042 +0800
-+++ b/uninstall.sh	2026-12-11 12:52:36.408139075 +0800
+diff -ruN '--exclude=*.png' a/uninstall.sh b/uninstall.sh
+--- a/uninstall.sh	2026-12-10 23:59:43.000000000 +0800
++++ b/uninstall.sh	2026-12-11 13:25:28.055412147 +0800
 @@ -1,13 +1,150 @@
  #!/bin/sh
 -# dsh-console Linux/macOS 卸载脚本

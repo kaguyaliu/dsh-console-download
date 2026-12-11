@@ -3,7 +3,7 @@
 DeepSeek Harness 的独立控制台：在浏览器里管理 dsh 的启停、插件、反向代理、日志和更新。
 
 > 作者：辉夜 · 邮箱：jmagi563ckbz1@163.com
-> 最新版本：**1.7.0**（以 [releases/latest](https://gitee.com/kaguyaliu/dsh-console-download/releases/latest) 为准，这一行可能没跟着改）
+> 最新版本：**1.7.1**（以 [releases/latest](https://gitee.com/kaguyaliu/dsh-console-download/releases/latest) 为准，这一行可能没跟着改）
 
 本仓库只放安装包、截图与自动更新说明，**不含源代码**。
 
@@ -11,10 +11,10 @@ DeepSeek Harness 的独立控制台：在浏览器里管理 dsh 的启停、插�
 
 | 平台 | 文件 | 说明 |
 |---|---|---|
-| Windows / Linux / macOS 通用 | `dsh-console-1.7.0.zip` 或 `.tar.gz` | 解压即用；附带引导脚本，会自动下载并校验 Node.js 24.9 |
+| Windows / Linux / macOS 通用 | `dsh-console-1.7.1.zip` 或 `.tar.gz` | 解压即用；附带引导脚本，会自动下载并校验 Node.js 24.9 |
 | 校验值 | `SHA256SUMS` + `SHA256SUMS.sig` | 清单用 Ed25519 签名，公钥内置在程序里 |
 
-1.6.3 及更早版本另发过 `-setup.exe` 和 `-linux-x64-installer` 两个安装器，从 1.6.4 起已停止维护，**不要再下载那两个文件**——它们装出来的是旧版本，走的还是没验签的更新通道。
+从 1.6.4 起不再提供 `-setup.exe` / `-linux-x64-installer` 这类安装器，只有上面的压缩包；1.6.3 旧 Release 里的两个安装器已经下架，它们装出来的是旧版本，且走没验签的更新通道。
 
 ## 安装
 
@@ -30,7 +30,7 @@ powershell -ExecutionPolicy Bypass -File .\bootstrap.ps1
 **Linux / macOS**：
 
 ```bash
-tar -xzf dsh-console-1.7.0.tar.gz && cd dsh-console-1.7.0
+tar -xzf dsh-console-1.7.1.tar.gz && cd dsh-console-1.7.1
 sh bootstrap.sh
 ```
 
