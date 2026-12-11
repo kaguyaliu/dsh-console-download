@@ -1,6 +1,6 @@
 diff -ruN '--exclude=*.png' a/bootstrap.ps1 b/bootstrap.ps1
 --- a/bootstrap.ps1	2026-12-10 23:59:43.000000000 +0800
-+++ b/bootstrap.ps1	2026-12-11 23:26:23.864779444 +0800
++++ b/bootstrap.ps1	2026-12-11 23:31:48.373656618 +0800
 @@ -4,6 +4,11 @@
  )
  
@@ -38,7 +38,7 @@ diff -ruN '--exclude=*.png' a/bootstrap.ps1 b/bootstrap.ps1
  
 diff -ruN '--exclude=*.png' a/bootstrap.sh b/bootstrap.sh
 --- a/bootstrap.sh	2026-12-10 23:59:43.000000000 +0800
-+++ b/bootstrap.sh	2026-12-11 23:26:23.863779448 +0800
++++ b/bootstrap.sh	2026-12-11 23:31:48.371656625 +0800
 @@ -37,21 +37,63 @@
      aarch64|arm64) NODE_ARCH="arm64" ;;
      *) fail "不支持的 CPU 架构: $ARCH" ;;
@@ -161,9 +161,31 @@ diff -ruN '--exclude=*.png' a/bootstrap.sh b/bootstrap.sh
    say "未启动控制台（--no-start），可稍后运行: dsh-console"
 diff -ruN '--exclude=*.png' a/CHANGELOG.md b/CHANGELOG.md
 --- a/CHANGELOG.md	1970-01-01 07:30:00.000000000 +0730
-+++ b/CHANGELOG.md	2026-12-11 23:26:23.862779451 +0800
-@@ -0,0 +1,259 @@
++++ b/CHANGELOG.md	2026-12-11 23:31:48.370656629 +0800
+@@ -0,0 +1,281 @@
 +# 更新日志
++
++## 1.7.3
++
++Windows 上又可以直接下一个 exe 双击装了。1.6.4 把它停掉之后，安装变成"解压 + 双击 cmd"，虽然能用，但和大多数 Windows 用户熟悉的流程不一样。
++
++### 新增
++
++- **`dsh-console-1.7.3-setup.exe`**（约 3 MB）：自包含安装程序，内嵌本发行包。
++  - 双击即开，中文提示，按回车开始；`-yes` 可跳过询问，`-dry-run` 只解压不安装（排查用）
++  - 解包后调用包内 `bootstrap.ps1`，装 Node、校验 SHA256、装 dsh 与插件、建桌面快捷方式，全部沿用已验证的脚本
++  - 失败会打印原因与日志位置，并停住窗口，不会一闪而过
++  - 没有图形界面（不是"下一步/下一步"那种），是终端里推进的向导
++- 安装器源码放在仓库 `installer/`（Go 单文件 + 构建脚本），可审计、可复现构建
++
++### 说明
++
++- **没有代码签名**，首次运行 Windows 会弹「Windows 已保护你的电脑」。点「更多信息 → 仍要运行」即可；这一步只能靠购买证书解决，免费方案不存在。
++- 安装器不请求管理员权限：装到 `%LOCALAPPDATA%\dsh-console`，卸载也不需要管理员。
++
++### 测试
++
++安装器本体在 Linux 上用一个假发行包跑通两条路径：解包 27 个文件且内容与发行包逐字节一致（含可执行位）、脚本失败时正确报错并退出 1。Windows 上的实际运行未在真机验证。
 +
 +## 1.7.2
 +
@@ -424,13 +446,13 @@ diff -ruN '--exclude=*.png' a/CHANGELOG.md b/CHANGELOG.md
 +- 一键配置增加环境自检、可选跳过推荐插件、失败自动重试、profile 备份
 diff -ruN '--exclude=*.png' a/dsh-console.js b/dsh-console.js
 --- a/dsh-console.js	2026-12-10 23:59:43.000000000 +0800
-+++ b/dsh-console.js	2026-12-11 23:26:23.864779444 +0800
++++ b/dsh-console.js	2026-12-11 23:31:48.373656618 +0800
 @@ -19,9 +19,10 @@
  const crypto = require("crypto");
  const { spawn, spawnSync } = require("child_process");
  
 -const VERSION = "1.6.3";
-+const VERSION = "1.7.2";
++const VERSION = "1.7.3";
  const PNPM_VERSION = "9.15.9";
  const IS_WIN = process.platform === "win32";
 +const IS_MAC = process.platform === "darwin";
@@ -2250,7 +2272,7 @@ diff -ruN '--exclude=*.png' a/dsh-console.js b/dsh-console.js
    HOME,
 diff -ruN '--exclude=*.png' a/install.command b/install.command
 --- a/install.command	1970-01-01 07:30:00.000000000 +0730
-+++ b/install.command	2026-12-11 23:26:23.864779444 +0800
++++ b/install.command	2026-12-11 23:31:48.373656618 +0800
 @@ -0,0 +1,17 @@
 +#!/bin/sh
 +# macOS 双击入口：Finder 里双击本文件会在「终端」中跑一遍 bootstrap.sh。
@@ -2271,7 +2293,7 @@ diff -ruN '--exclude=*.png' a/install.command b/install.command
 +read -r _ || true
 diff -ruN '--exclude=*.png' a/install.ps1 b/install.ps1
 --- a/install.ps1	2026-12-10 23:59:43.000000000 +0800
-+++ b/install.ps1	2026-12-11 23:26:23.863779448 +0800
++++ b/install.ps1	2026-12-11 23:31:48.371656625 +0800
 @@ -18,19 +18,19 @@
  
  Write-Host "[dsh-console] 安装到 $Target"
@@ -2310,7 +2332,7 @@ diff -ruN '--exclude=*.png' a/install.ps1 b/install.ps1
  Write-Host "  3) 打开终端里打印的带 token 地址"
 diff -ruN '--exclude=*.png' a/install.sh b/install.sh
 --- a/install.sh	2026-12-10 23:59:43.000000000 +0800
-+++ b/install.sh	2026-12-11 23:26:23.862779451 +0800
++++ b/install.sh	2026-12-11 23:31:48.370656629 +0800
 @@ -21,13 +21,25 @@
  
  say "安装到 $PREFIX"
@@ -2354,12 +2376,12 @@ diff -ruN '--exclude=*.png' a/install.sh b/install.sh
  say "  3) 打开终端里打印的带 token 地址"
 diff -ruN '--exclude=*.png' a/package.json b/package.json
 --- a/package.json	2026-12-10 23:59:43.000000000 +0800
-+++ b/package.json	2026-12-11 23:26:23.862779451 +0800
++++ b/package.json	2026-12-11 23:31:48.370656629 +0800
 @@ -1,6 +1,6 @@
  {
    "name": "dsh-console",
 -  "version": "1.6.3",
-+  "version": "1.7.2",
++  "version": "1.7.3",
    "description": "Standalone cross-platform console for DeepSeek Harness Web (Windows / Linux / macOS, Node.js only)",
    "bin": {
      "dsh-console": "./dsh-console.js"
@@ -2375,7 +2397,7 @@ diff -ruN '--exclude=*.png' a/package.json b/package.json
      "node": ">=18"
 diff -ruN '--exclude=*.png' a/presets/plugins.json b/presets/plugins.json
 --- a/presets/plugins.json	2026-12-10 23:59:43.000000000 +0800
-+++ b/presets/plugins.json	2026-12-11 23:26:23.862779451 +0800
++++ b/presets/plugins.json	2026-12-11 23:31:48.370656629 +0800
 @@ -7,24 +7,29 @@
        "label": "SkillHub 技能市场"
      },
@@ -2418,8 +2440,8 @@ diff -ruN '--exclude=*.png' a/presets/plugins.json b/presets/plugins.json
        "spec": "@ebony-vinyl/dsh-our-free-model@3.0.1",
 diff -ruN '--exclude=*.png' a/README.md b/README.md
 --- a/README.md	2026-12-10 23:59:43.000000000 +0800
-+++ b/README.md	2026-12-11 23:26:23.863779448 +0800
-@@ -8,33 +8,45 @@
++++ b/README.md	2026-12-11 23:31:48.371656625 +0800
+@@ -8,33 +8,47 @@
  ## 环境要求
  
  - Node.js 24.9+（dsh 0.2.2 的 `engines` 要求；仅使用旧版 dsh 时 18+ 可运行控制台）
@@ -2430,7 +2452,7 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  ## 快速开始
  
 -### Linux / macOS（推荐）
-+解压后按系统选一种方式。**没有图形安装向导**（旧版那个 setup.exe 早已停用），装法就是这几条命令，包里的双击入口省掉了敲命令这一步。
++按系统选一种方式装。Windows 有单独的 `setup.exe`，不用解压；其他系统用压缩包里的脚本。
  
 -```bash
 -# 解压发行包后
@@ -2440,9 +2462,11 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  
 -`bootstrap.sh` 会自动：缺少 Node.js 时下载便携版 → 安装 dsh-console → 安装 DSH / pnpm / 推荐插件 → 启动控制台并尝试打开浏览器。
 -只想安装不启动时加 `--no-start`。
-+双击解压目录里的 **`setup.cmd`**。它会自动完成：缺 Node.js 就下载便携版（强制校验 SHA256）→ 安装 dsh-console → 安装 DSH / pnpm / 推荐插件 → 启动控制台并打开浏览器。
++**最省事：直接下载 `dsh-console-1.7.3-setup.exe` 双击。** 它是一个自包含的安装程序（约 3 MB，内嵌本发行包），不需要先解压、不需要预装 Node.js、不需要开 PowerShell。
  
 -### Windows（推荐）
++已经下了压缩包的话，双击解压目录里的 **`setup.cmd`** 效果相同。它会自动完成：缺 Node.js 就下载便携版（强制校验 SHA256）→ 安装 dsh-console → 安装 DSH / pnpm / 推荐插件 → 启动控制台并打开浏览器。
++
 +不想双击，就在 PowerShell 里跑：
  
  ```powershell
@@ -2477,7 +2501,7 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  Windows：`powershell -ExecutionPolicy Bypass -File .\install.ps1`，新开终端运行 `dsh-console`。
  
  控制台启动后会打印类似地址：
-@@ -43,7 +55,7 @@
+@@ -43,7 +57,7 @@
  http://127.0.0.1:3088/?token=xxxxxxxx
  ```
  
@@ -2486,7 +2510,7 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  
  ## 界面预览
  
-@@ -51,35 +63,11 @@
+@@ -51,35 +65,11 @@
  
  ![插件页](docs/screenshots/plugins.png)
  
@@ -2525,7 +2549,7 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  
  ## 功能
  
-@@ -99,25 +87,54 @@
+@@ -99,25 +89,54 @@
  - **新手一键配置**：自动安装 dsh、pnpm 和预置插件（作者自用插件集合）
  - **开机自启**：
    - Linux：systemd 用户服务 `dsh-console.service`
@@ -2552,8 +2576,8 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
 +                                 # 卸载控制台（默认连 @deepseek-ai/dsh 一起卸）
 +dsh-console config               # 打印配置文件路径
 +dsh-console version
-+```
-+
+ ```
+ 
 +## 卸载
 +
 +装完之后程序目录里就有卸载脚本，三种入口等价：
@@ -2566,8 +2590,8 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
 +
 +sh ~/.local/share/dsh-console/uninstall.sh                        # Linux / macOS
 +powershell -File "$env:LOCALAPPDATA\dsh-console\uninstall.ps1"    # Windows
- ```
- 
++```
++
 +卸载会做的事：停掉开机自启（systemd / launchd / 启动文件夹）、停掉正在跑的控制台和 dsh 进程、
 +`npm uninstall -g @deepseek-ai/dsh`（npm 卸不掉时按真实安装目录直接删，连软链和 `dsh` 命令一起清）、
 +删命令行入口和桌面项、删程序目录。配置、日志、会话数据默认**保留**，要一起删加 `--purge`。
@@ -2583,7 +2607,7 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  
  ## 新手一键配置（含推荐插件）
  
-@@ -128,13 +145,7 @@
+@@ -128,13 +147,7 @@
  3. 初始化 DSH Web profile
  4. 安装 `presets/plugins.json` 中的推荐插件（SkillHub、Better Sidebar、Budget、Context、Whale Girl、Popout Sidebar、Our Free Model）
  
@@ -2598,7 +2622,7 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  `dsh-brain3d`、`dsh-persistent-self` 是个人本地模块，不属于通用推荐集合，未包含。
  
  ## 反向代理说明
-@@ -148,18 +159,33 @@
+@@ -148,18 +161,33 @@
  > 如果 dsh 是外部进程（例如 systemd）托管的，控制台不会改动它，请自行在启动命令里加
  > `--trusted-host`。
  
@@ -2637,7 +2661,7 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  
  ## 与宝塔插件的关系
  
-@@ -169,9 +195,11 @@
+@@ -169,9 +197,11 @@
  ## 测试
  
  ```bash
@@ -2652,7 +2676,7 @@ diff -ruN '--exclude=*.png' a/README.md b/README.md
  - 辉夜
 diff -ruN '--exclude=*.png' a/setup.cmd b/setup.cmd
 --- a/setup.cmd	1970-01-01 07:30:00.000000000 +0730
-+++ b/setup.cmd	2026-12-11 23:26:23.861779455 +0800
++++ b/setup.cmd	2026-12-11 23:31:48.370656629 +0800
 @@ -0,0 +1,29 @@
 +@echo off
 +chcp 65001 >nul
@@ -2685,7 +2709,7 @@ diff -ruN '--exclude=*.png' a/setup.cmd b/setup.cmd
 +pause
 diff -ruN '--exclude=*.png' a/test/console.test.js b/test/console.test.js
 --- a/test/console.test.js	1970-01-01 07:30:00.000000000 +0730
-+++ b/test/console.test.js	2026-12-11 23:26:23.862779451 +0800
++++ b/test/console.test.js	2026-12-11 23:31:48.370656629 +0800
 @@ -0,0 +1,1094 @@
 +#!/usr/bin/env node
 +/**
@@ -3783,7 +3807,7 @@ diff -ruN '--exclude=*.png' a/test/console.test.js b/test/console.test.js
 +});
 diff -ruN '--exclude=*.png' a/ui.html b/ui.html
 --- a/ui.html	2026-12-10 23:59:43.000000000 +0800
-+++ b/ui.html	2026-12-11 23:26:23.862779451 +0800
++++ b/ui.html	2026-12-11 23:31:48.370656629 +0800
 @@ -707,9 +707,16 @@
    "use strict";
  
@@ -3889,7 +3913,7 @@ diff -ruN '--exclude=*.png' a/ui.html b/ui.html
        return api("/api/config", { method: "POST", body: proxyBody() })
 diff -ruN '--exclude=*.png' a/uninstall.ps1 b/uninstall.ps1
 --- a/uninstall.ps1	2026-12-10 23:59:43.000000000 +0800
-+++ b/uninstall.ps1	2026-12-11 23:26:23.862779451 +0800
++++ b/uninstall.ps1	2026-12-11 23:31:48.370656629 +0800
 @@ -1,18 +1,143 @@
 -﻿# dsh-console Windows 卸载脚本
 +﻿# dsh-console 卸载向导（Windows）
@@ -4044,7 +4068,7 @@ diff -ruN '--exclude=*.png' a/uninstall.ps1 b/uninstall.ps1
 +Say "卸载完成"
 diff -ruN '--exclude=*.png' a/uninstall.sh b/uninstall.sh
 --- a/uninstall.sh	2026-12-10 23:59:43.000000000 +0800
-+++ b/uninstall.sh	2026-12-11 23:26:23.862779451 +0800
++++ b/uninstall.sh	2026-12-11 23:31:48.371656625 +0800
 @@ -1,13 +1,150 @@
  #!/bin/sh
 -# dsh-console Linux/macOS 卸载脚本

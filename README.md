@@ -3,7 +3,7 @@
 DeepSeek Harness 的独立控制台：在浏览器里管理 dsh 的启停、插件、反向代理、日志和更新。
 
 > 作者：辉夜 · 邮箱：jmagi563ckbz1@163.com
-> 最新版本：**1.7.2**（以 [releases/latest](https://gitee.com/kaguyaliu/dsh-console-download/releases/latest) 为准，这一行可能没跟着改）
+> 最新版本：**1.7.3**（以 [releases/latest](https://gitee.com/kaguyaliu/dsh-console-download/releases/latest) 为准，这一行可能没跟着改）
 
 本仓库只放安装包、截图与自动更新说明，**不含源代码**。
 
@@ -11,10 +11,11 @@ DeepSeek Harness 的独立控制台：在浏览器里管理 dsh 的启停、插�
 
 | 平台 | 文件 | 说明 |
 |---|---|---|
-| Windows / Linux / macOS 通用 | `dsh-console-1.7.2.zip` 或 `.tar.gz` | 解压即用；附带引导脚本，会自动下载并校验 Node.js 24.9 |
+| **Windows** | `dsh-console-1.7.3-setup.exe` | 双击安装，自包含（约 3 MB），不用解压、不用预装 Node.js |
+| Windows / Linux / macOS 通用 | `dsh-console-1.7.3.zip` 或 `.tar.gz` | 解压即用；附带引导脚本，会自动下载并校验 Node.js 24.9 |
 | 校验值 | `SHA256SUMS` + `SHA256SUMS.sig` | 清单用 Ed25519 签名，公钥内置在程序里 |
 
-从 1.6.4 起不再提供 `-setup.exe` / `-linux-x64-installer` 这类安装器，只有上面的压缩包；1.6.3 旧 Release 里的两个安装器已经下架，它们装出来的是旧版本，且走没验签的更新通道。
+Windows 的 `-setup.exe` 在 1.6.4–1.7.2 之间停过一阵，1.7.3 起恢复。它**没有代码签名**，首次运行会弹「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」即可——免费方案做不到消除这个提示。
 
 ## 安装
 
@@ -24,7 +25,8 @@ DeepSeek Harness 的独立控制台：在浏览器里管理 dsh 的启停、插�
 
 | 系统 | 双击这个文件 | 会发生什么 |
 |---|---|---|
-| Windows | `setup.cmd` | 调用 `bootstrap.ps1` 跑完整流程，结束后停住显示结果（失败会给出原因） |
+| Windows | `dsh-console-1.7.3-setup.exe`（先单独下载，不用解压） | 自包含安装程序：解包 → 调 `bootstrap.ps1` → 装完停住显示结果 |
+| Windows | 或压缩包里的 `setup.cmd` | 调用 `bootstrap.ps1` 跑完整流程，结束后停住显示结果（失败会给出原因） |
 | macOS | `install.command` | 打开「终端」跑 `bootstrap.sh`；首次被 Gatekeeper 拦就右键「打开」，或 `chmod +x install.command bootstrap.sh` |
 | Linux | — | 终端里跑 `sh bootstrap.sh`（桌面双击 .sh 默认是打开文本编辑器，不可靠） |
 
@@ -37,7 +39,7 @@ powershell -ExecutionPolicy Bypass -File .\bootstrap.ps1
 
 ```bash
 # Linux / macOS
-tar -xzf dsh-console-1.7.2.tar.gz && cd dsh-console-1.7.2
+tar -xzf dsh-console-1.7.3.tar.gz && cd dsh-console-1.7.3
 sh bootstrap.sh
 ```
 
