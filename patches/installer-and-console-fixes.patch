@@ -1,6 +1,6 @@
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/bootstrap.ps1 b/bootstrap.ps1
 --- a/bootstrap.ps1	2026-12-10 23:59:43.000000000 +0800
-+++ b/bootstrap.ps1	2026-12-12 01:29:13.402336149 +0800
++++ b/bootstrap.ps1	2026-12-12 01:29:13.000000000 +0800
 @@ -4,6 +4,11 @@
  )
  
@@ -106,7 +106,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/bootstrap.ps1 b/bootstrap.ps1
  Write-Host "[bootstrap] 完成。"
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/bootstrap.sh b/bootstrap.sh
 --- a/bootstrap.sh	2026-12-10 23:59:43.000000000 +0800
-+++ b/bootstrap.sh	2026-12-12 00:44:01.000000000 +0800
++++ b/bootstrap.sh	2026-12-12 01:36:45.316565659 +0800
 @@ -37,21 +37,63 @@
      aarch64|arm64) NODE_ARCH="arm64" ;;
      *) fail "不支持的 CPU 架构: $ARCH" ;;
@@ -178,7 +178,42 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/bootstrap.sh b/bootstrap.sh
    fi
    NODE_BIN="$NODE_DIR/bin"
    say "已准备 Node.js $NODE_VERSION"
-@@ -81,14 +123,41 @@
+@@ -66,29 +108,75 @@
+ "$BIN_DIR/dsh-console" setup
+ 
+ DESKTOP_DIR="$HOME/.local/share/applications"
++PREFIX="${DSH_CONSOLE_PREFIX:-$HOME/.local/share/dsh-console}"
+ mkdir -p "$DESKTOP_DIR"
+-cat > "$DESKTOP_DIR/dsh-console.desktop" <<EOF
++chmod +x "$PREFIX/dsh-console-launch.sh" 2>/dev/null || true
++# 和 Windows 那边对齐：双击只负责"起服务 + 打开浏览器"。
++# 以前写的是 Exec=dsh-console serve + Terminal=true，点了会开一个终端跑前台进程，
++# 浏览器还得自己去翻启动日志找地址；而且没有 Icon=，应用菜单里是空白图标。
++if [ -x "$PREFIX/dsh-console-launch.sh" ]; then
++  cat > "$DESKTOP_DIR/dsh-console.desktop" <<EOF
++[Desktop Entry]
++Type=Application
++Name=DSH Console
++Comment=DeepSeek Harness 控制台：双击打开网页界面
++Exec="$PREFIX/dsh-console-launch.sh"
++Icon=$PREFIX/assets/app.png
++Terminal=false
++Categories=Development;
++EOF
++else
++  cat > "$DESKTOP_DIR/dsh-console.desktop" <<EOF
+ [Desktop Entry]
+ Type=Application
+ Name=DSH Console
+ Comment=DeepSeek Harness 控制台
+ Exec="$BIN_DIR/dsh-console" serve
++Icon=$PREFIX/assets/app.png
+ Terminal=true
+ Categories=Development;
+ EOF
++fi
+ chmod +x "$DESKTOP_DIR/dsh-console.desktop"
+ say "已创建应用菜单项: $DESKTOP_DIR/dsh-console.desktop"
  
  if [ "$NO_START" -eq 0 ]; then
    say "启动控制台..."
@@ -229,9 +264,28 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/bootstrap.sh b/bootstrap.sh
    say "未启动控制台（--no-start），可稍后运行: dsh-console"
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/CHANGELOG.md b/CHANGELOG.md
 --- a/CHANGELOG.md	1970-01-01 07:30:00.000000000 +0730
-+++ b/CHANGELOG.md	2026-12-12 01:33:06.742939806 +0800
-@@ -0,0 +1,362 @@
++++ b/CHANGELOG.md	2026-12-12 01:38:05.043429229 +0800
+@@ -0,0 +1,381 @@
 +# 更新日志
++
++## 1.7.8
++
++一轮脚本层审计。修了六个问题，其中两个会让卸载或安装入口直接失效。
++
++### 修复
++
++- **`uninstall.ps1` 在无桌面会话里会崩，而且崩在第一步**。新加的快捷方式清理用 `[Environment]::GetFolderPath("Desktop")` 拼路径，这个调用在服务账户、远程会话、部分精简系统上返回空串，`Join-Path` 收到空串直接抛错；脚本是 `$ErrorActionPreference = "Stop"`，于是停进程、删目录、清 PATH 全都不执行，卸载"看起来跑完了"其实什么都没删。现在空路径就跳过对应分支。`APPDATA` / `ProgramData` 同样处理。
++- **`install.ps1` 会把用户 PATH 写成 `;C:\...`**。用户 PATH 原本为空时，字符串拼接会留下一个前导分号，等于往 PATH 里塞了一个空项。现在为空就直接写目录。
++- **启动器会把"端口被别的程序占用"误判成"控制台已在运行"**。原来只探 TCP，只要端口通就认为可以打开浏览器，结果打开的是别人的服务（一片乱码或 401）。现在请求 `/api/health`，只有 DSH Console 自己应答才认。
++- **启动器在进程秒退时仍等满 30 秒**。端口被占、Node 版本不足、依赖缺失时 `serve` 会立刻退出，而启动器还在轮询，用户干等 30 秒才看到日志。现在用 `-PassThru` 盯着进程，退出就立即报退出码和日志尾部。
++- **IPv6 控制台地址拼出的 URL 无效**。`consoleHost` 是 IPv6 字面量时（`fe80::1`），URL 必须是 `http://[fe80::1]:3088/`，原来少了方括号。
++- **Linux/macOS 的应用菜单项点了不好用**。`bootstrap.sh` 生成的 `.desktop` 是 `Exec=dsh-console serve` + `Terminal=true`：双击开一个终端跑前台进程，浏览器要自己去日志里找地址，而且没有 `Icon=`，菜单里是空白图标。现在改成指向新的 `dsh-console-launch.sh`（探端口 → 按需后台启动 → 打开浏览器到带 token 的地址），`Terminal=false`，带图标。对应 Windows 那边的 launch.vbs + launch.ps1。
++- **`install.sh` 漏拷启动器**。复制清单里没有 `dsh-console-launch.sh`，用它装完，`.desktop` 的 Exec 指向一个不存在的文件——双击没有任何反应。
++
++### 新增
++
++- `dsh-console-launch.sh`：Linux/macOS 的启动器，逻辑与 Windows 版一致（用 node 探端口、区分端口占用、进程早退检测、`setsid` 保证退出终端后继续跑）。
++- `assets/app.png`：Linux 桌面图标（256×256），与 Windows 的 `app.ico` 同源。
 +
 +## 1.7.7
 +
@@ -595,13 +649,13 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/CHANGELOG.md b/CHANGELOG.md
 +- 一键配置增加环境自检、可选跳过推荐插件、失败自动重试、profile 备份
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
 --- a/dsh-console.js	2026-12-10 23:59:43.000000000 +0800
-+++ b/dsh-console.js	2026-12-12 01:32:40.372984937 +0800
++++ b/dsh-console.js	2026-12-12 01:37:09.432524394 +0800
 @@ -19,9 +19,10 @@
  const crypto = require("crypto");
  const { spawn, spawnSync } = require("child_process");
  
 -const VERSION = "1.6.3";
-+const VERSION = "1.7.7";
++const VERSION = "1.7.8";
  const PNPM_VERSION = "9.15.9";
  const IS_WIN = process.platform === "win32";
 +const IS_MAC = process.platform === "darwin";
@@ -2419,9 +2473,126 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console.js b/dsh-console.js
    CONFIG_FILE,
    LOG_FILE,
    HOME,
+diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console-launch.sh b/dsh-console-launch.sh
+--- a/dsh-console-launch.sh	1970-01-01 07:30:00.000000000 +0730
++++ b/dsh-console-launch.sh	2026-12-12 01:36:37.317579341 +0800
+@@ -0,0 +1,113 @@
++#!/bin/sh
++# DSH Console 启动器（Linux / macOS）
++#
++# 双击应用菜单项或桌面图标时调用：控制台没在跑就后台起一个，然后打开浏览器到带 token 的地址。
++# 对应 Windows 那边的 dsh-console-launch.vbs + launch.ps1。
++#
++# 手动用：./dsh-console-launch.sh [--no-open]
++
++set -u
++
++SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
++CONSOLE_HOME="${DSH_CONSOLE_HOME:-$HOME/.dsh-console}"
++CONFIG="$CONSOLE_HOME/config.json"
++LOG="$CONSOLE_HOME/serve.log"
++NO_OPEN=0
++[ "${1:-}" = "--no-open" ] && NO_OPEN=1
++
++say() { printf '[dsh-console] %s\n' "$*"; }
++fail() { printf '[dsh-console] %s\n' "$*" >&2; exit 1; }
++
++# 找 node：PATH 里的 → 安装器的便携版
++NODE=$(command -v node 2>/dev/null || true)
++if [ -z "$NODE" ]; then
++  for c in "$HOME/.local/share/dsh-node/bin/node" /usr/local/bin/node; do
++    [ -x "$c" ] && NODE="$c" && break
++  done
++fi
++[ -n "$NODE" ] || fail "找不到 Node.js，请重新运行安装脚本（bootstrap.sh）。"
++
++# 读配置：端口和 token 都可能被改过，不能写死
++cfg() {
++  "$NODE" -e '
++    try {
++      const c = require(process.argv[1]);
++      const key = process.argv[2];
++      process.stdout.write(key === "port" ? String(c.consolePort || 3088) : String(c.token || ""));
++    } catch (e) {}
++  ' "$CONFIG" "$1" 2>/dev/null || true
++}
++
++PORT=$(cfg port)
++[ -n "$PORT" ] || PORT=3088
++
++# 端口上是不是 DSH Console 本身：只探 TCP 会把"被别的程序占着"误判成已在运行
++is_console() {
++  "$NODE" -e '
++    const http = require("http");
++    const req = http.get({ host: "127.0.0.1", port: +process.argv[1], path: "/api/health", timeout: 1500 }, (res) => {
++      let body = "";
++      res.on("data", (chunk) => { body += chunk; });
++      res.on("end", () => process.exit(body.includes("\"ok\":true") ? 0 : 1));
++    });
++    req.on("error", () => process.exit(1));
++    req.on("timeout", () => { req.destroy(); process.exit(1); });
++  ' "$1"
++}
++
++port_open() {
++  "$NODE" -e '
++    const net = require("net");
++    const socket = net.connect(+process.argv[1], "127.0.0.1");
++    socket.on("connect", () => { socket.destroy(); process.exit(0); });
++    socket.on("error", () => process.exit(1));
++    setTimeout(() => { socket.destroy(); process.exit(1); }, 400);
++  ' "$1"
++}
++
++if ! is_console "$PORT"; then
++  if port_open "$PORT"; then
++    fail "端口 $PORT 被别的程序占用，但它不是 DSH Console。请关掉占用它的程序，或在设置里换控制台端口。"
++  fi
++
++  mkdir -p "$CONSOLE_HOME"
++  # nohup + setsid：关掉终端/退出登录后控制台继续跑；没有 setsid（macOS）就用 nohup
++  if command -v setsid >/dev/null 2>&1; then
++    nohup setsid "$NODE" "$SELF_DIR/dsh-console.js" serve >"$LOG" 2>&1 &
++  else
++    nohup "$NODE" "$SELF_DIR/dsh-console.js" serve >"$LOG" 2>&1 &
++  fi
++  SERVE_PID=$!
++
++  ready=0
++  i=0
++  while [ "$i" -lt 60 ]; do
++    sleep 0.5
++    if ! kill -0 "$SERVE_PID" 2>/dev/null; then
++      break   # 进程已经退出，再等没意义
++    fi
++    if port_open "$PORT"; then ready=1; break; fi
++    i=$((i + 1))
++  done
++
++  if [ "$ready" -eq 0 ]; then
++    printf '[dsh-console] 控制台没有启动成功。日志：%s\n' "$LOG" >&2
++    tail -n 8 "$LOG" 2>/dev/null >&2 || true
++    exit 1
++  fi
++fi
++
++[ "$NO_OPEN" -eq 1 ] && exit 0
++
++TOKEN=$(cfg token)
++URL="http://127.0.0.1:$PORT/"
++[ -n "$TOKEN" ] && URL="$URL?token=$TOKEN"
++
++# 后台打开：没有图形界面时 xdg-open 会一直挂着不返回，别让启动器陪着等
++if [ "$(uname -s)" = "Darwin" ]; then
++  (open "$URL" >/dev/null 2>&1 || true) &
++elif command -v xdg-open >/dev/null 2>&1; then
++  (xdg-open "$URL" >/dev/null 2>&1 || true) &
++else
++  say "请手动打开: $URL"
++fi
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/dsh-console-launch.vbs b/dsh-console-launch.vbs
 --- a/dsh-console-launch.vbs	1970-01-01 07:30:00.000000000 +0730
-+++ b/dsh-console-launch.vbs	2026-12-12 01:32:18.753021645 +0800
++++ b/dsh-console-launch.vbs	2026-12-12 01:32:18.000000000 +0800
 @@ -0,0 +1,29 @@
 +' DSH Console - windowless launcher for the desktop shortcut.
 +'
@@ -2475,7 +2646,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/install.command b/install.comman
 +read -r _ || true
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/install.ps1 b/install.ps1
 --- a/install.ps1	2026-12-10 23:59:43.000000000 +0800
-+++ b/install.ps1	2026-12-12 01:29:21.298322751 +0800
++++ b/install.ps1	2026-12-12 01:37:37.087477068 +0800
 @@ -5,7 +5,11 @@
  
  $ErrorActionPreference = "Stop"
@@ -2529,7 +2700,22 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/install.ps1 b/install.ps1
  }
  
  $Wrapper = Join-Path $Target "dsh-console.cmd"
-@@ -49,6 +61,6 @@
+@@ -39,7 +51,13 @@
+ 
+ $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
+ if ($UserPath -notlike "*$Target*") {
+-    [Environment]::SetEnvironmentVariable("Path", "$UserPath;$Target", "User")
++    # 用户 PATH 为空时直接拼接会写成 ";C:\..."，前导的空项在新终端里是个无效路径
++    if ([string]::IsNullOrWhiteSpace($UserPath)) {
++        $NewPath = $Target
++    } else {
++        $NewPath = "$($UserPath.TrimEnd(';'));$Target"
++    }
++    [Environment]::SetEnvironmentVariable("Path", $NewPath, "User")
+     Write-Host "[dsh-console] 已将 $Target 加入用户 PATH（新开终端生效）"
+ }
+ 
+@@ -49,6 +67,6 @@
  
  Write-Host "[dsh-console] 已安装: $Wrapper"
  Write-Host "下一步:"
@@ -2539,8 +2725,8 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/install.ps1 b/install.ps1
  Write-Host "  3) 打开终端里打印的带 token 地址"
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/install.sh b/install.sh
 --- a/install.sh	2026-12-10 23:59:43.000000000 +0800
-+++ b/install.sh	2026-12-12 00:44:01.000000000 +0800
-@@ -21,13 +21,25 @@
++++ b/install.sh	2026-12-12 01:36:48.418560352 +0800
+@@ -21,19 +21,38 @@
  
  say "安装到 $PREFIX"
  mkdir -p "$PREFIX" "$BIN_DIR"
@@ -2559,7 +2745,10 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/install.sh b/install.sh
 +  say "已在安装目录内，跳过复制文件"
 +else
 +  # 卸载脚本必须一起装进来：以前它留在压缩包根目录，装完之后机器上根本没有卸载入口
-+  for f in dsh-console.js ui.html package.json README.md LICENSE uninstall.sh uninstall.ps1; do
++  # launch.sh / launch.ps1 / launch.vbs 都要带上：应用菜单项的 Exec 指向 launch.sh，
++  # 少拷一个文件，双击就什么都不发生。
++  for f in dsh-console.js ui.html package.json README.md LICENSE uninstall.sh uninstall.ps1 \
++           dsh-console-launch.sh launch.ps1 dsh-console-launch.vbs; do
 +    [ -f "$SELF_DIR/$f" ] && cp "$SELF_DIR/$f" "$PREFIX/$f"
 +  done
 +  # 目录先清后拷：直接 cp -r 会和旧版本合并，上游删掉的文件会永远留在安装目录里
@@ -2573,7 +2762,17 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/install.sh b/install.sh
  
  cat > "$BIN_DIR/dsh-console" <<EOF
  #!/bin/sh
-@@ -46,6 +58,6 @@
+ exec "$NODE" "$PREFIX/dsh-console.js" "\$@"
+ EOF
+ chmod +x "$BIN_DIR/dsh-console" "$PREFIX/dsh-console.js"
++# 单独判断：set -e 下 `[ -f x ] && chmod` 条件为假会让整个脚本退出
++if [ -f "$PREFIX/dsh-console-launch.sh" ]; then
++  chmod +x "$PREFIX/dsh-console-launch.sh"
++fi
+ 
+ say "已安装命令行: $BIN_DIR/dsh-console"
+ case ":$PATH:" in
+@@ -46,6 +65,6 @@
  fi
  
  say "下一步:"
@@ -2583,8 +2782,8 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/install.sh b/install.sh
  say "  3) 打开终端里打印的带 token 地址"
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/launch.ps1 b/launch.ps1
 --- a/launch.ps1	1970-01-01 07:30:00.000000000 +0730
-+++ b/launch.ps1	2026-12-12 01:32:20.967017889 +0800
-@@ -0,0 +1,115 @@
++++ b/launch.ps1	2026-12-12 01:37:09.413524426 +0800
+@@ -0,0 +1,147 @@
 +﻿# DSH Console 桌面快捷方式的启动器
 +#
 +# 双击快捷方式时做两件事：控制台没在跑就静默启动，然后打开浏览器到带 token 的地址。
@@ -2629,16 +2828,37 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/launch.ps1 b/launch.ps1
 +
 +function Test-Port([int]$Port) {
 +    if ($Port -le 0) { return $false }
++    $client = $null
 +    try {
 +        $client = New-Object System.Net.Sockets.TcpClient
 +        $task = $client.ConnectAsync("127.0.0.1", $Port)
-+        if (-not $task.Wait(300)) { $client.Close(); return $false }
-+        $ok = $client.Connected
-+        $client.Close()
-+        return $ok
++        if (-not $task.Wait(300)) { return $false }
++        return $client.Connected
 +    } catch {
 +        return $false
++    } finally {
++        # 不 Dispose 的话，30 秒轮询最多泄漏 60 个 socket
++        if ($client) { $client.Dispose() }
 +    }
++}
++
++function Get-Health([int]$Port) {
++    # 只有 DSH Console 自己在听这个端口时 /api/health 才回 {ok:true,version:...}。
++    # 端口被别的程序占着时 TCP 也通，光凭 Test-Port 会误判成"已在运行"，
++    # 然后把浏览器打开到别人的服务上（用户看到的是 401 或一片乱码）。
++    try {
++        $response = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/api/health" -UseBasicParsing -TimeoutSec 2
++        $health = $response.Content | ConvertFrom-Json
++        if ($health -and $health.ok) { return $health }
++        return $null
++    } catch {
++        return $null
++    }
++}
++
++function Show-Log-Tail {
++    if (-not (Test-Path $ServeLog)) { return "" }
++    return ((Get-Content $ServeLog -Tail 5 -ErrorAction SilentlyContinue) -join "`n")
 +}
 +
 +function Find-Node {
@@ -2661,29 +2881,37 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/launch.ps1 b/launch.ps1
 +$port = 3088
 +if ($config -and $config.consolePort) { $port = [int]$config.consolePort }
 +
-+if (-not (Test-Port $port)) {
++if (-not (Get-Health $port)) {
++    if (Test-Port $port) {
++        Show-Problem "端口 $port 已经被别的程序占用，但那个程序不是 DSH Console。`n`n请关掉占用它的程序，或在控制台设置里换一个控制台端口。"
++        exit 1
++    }
++
 +    $node = Find-Node
 +    if (-not $node) {
 +        Show-Problem "找不到 Node.js，控制台无法启动。`n`n请重新运行 DSH Console 安装器，或在控制台里点「一键配置」补装。"
 +        exit 1
 +    }
++
 +    # -WindowStyle Hidden：不留任务栏黑窗口。日志照旧写 serve.log
-+    Start-Process -FilePath $node `
++    $process = Start-Process -FilePath $node `
 +        -ArgumentList @("`"$Script`"", "serve") `
 +        -WorkingDirectory $Self `
-+        -WindowStyle Hidden | Out-Null
++        -WindowStyle Hidden -PassThru
 +
 +    $ready = $false
 +    for ($i = 0; $i -lt 60; $i++) {
 +        Start-Sleep -Milliseconds 500
++        if ($process -and $process.HasExited) {
++            # 端口被占、Node 版本不够、依赖缺失都会在这里立刻退出，
++            # 这时候再等满 30 秒只是让用户多等，日志里已经有原因了
++            Show-Problem "控制台启动后立刻退出了（退出码 $($process.ExitCode)）。`n`n日志：$ServeLog`n`n$(Show-Log-Tail)"
++            exit 1
++        }
 +        if (Test-Port $port) { $ready = $true; break }
 +    }
 +    if (-not $ready) {
-+        $tail = ""
-+        if (Test-Path $ServeLog) {
-+            $tail = (Get-Content $ServeLog -Tail 5 -ErrorAction SilentlyContinue) -join "`n"
-+        }
-+        Show-Problem "控制台 30 秒内没起来。`n`n日志：$ServeLog`n`n$tail"
++        Show-Problem "控制台 30 秒内没起来。`n`n日志：$ServeLog`n`n$(Show-Log-Tail)"
 +        exit 1
 +    }
 +    # 首次启动会写出 token，等端口通了再读一次
@@ -2696,18 +2924,21 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/launch.ps1 b/launch.ps1
 +if ($config -and $config.consoleHost -and $config.consoleHost -notin @("0.0.0.0", "::", "::0")) {
 +    $hostPart = $config.consoleHost
 +}
++# IPv6 字面量放进 URL 必须加方括号，否则 http://fe80::1:3088/ 是无效地址
++if ($hostPart.Contains(":") -and -not $hostPart.StartsWith("[")) { $hostPart = "[$hostPart]" }
++
 +$target = "http://${hostPart}:$port/"
 +if ($config -and $config.token) { $target += "?token=$($config.token)" }
 +
 +Start-Process $target
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/package.json b/package.json
 --- a/package.json	2026-12-10 23:59:43.000000000 +0800
-+++ b/package.json	2026-12-12 01:32:40.375984932 +0800
++++ b/package.json	2026-12-12 01:37:09.434524390 +0800
 @@ -1,6 +1,6 @@
  {
    "name": "dsh-console",
 -  "version": "1.6.3",
-+  "version": "1.7.7",
++  "version": "1.7.8",
    "description": "Standalone cross-platform console for DeepSeek Harness Web (Windows / Linux / macOS, Node.js only)",
    "bin": {
      "dsh-console": "./dsh-console.js"
@@ -2766,7 +2997,7 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/presets/plugins.json b/presets/p
        "spec": "@ebony-vinyl/dsh-our-free-model@3.0.1",
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/README.md b/README.md
 --- a/README.md	2026-12-10 23:59:43.000000000 +0800
-+++ b/README.md	2026-12-12 01:33:09.061935829 +0800
++++ b/README.md	2026-12-12 01:38:05.097429136 +0800
 @@ -8,33 +8,49 @@
  ## 环境要求
  
@@ -2782,13 +3013,13 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/README.md b/README.md
 +
 +### Windows
 +
-+**下载 `dsh-console-1.7.7-setup.exe` 双击，按向导走。** 欢迎页 → 选目录 → 勾选项 → 进度 → 完成。不需要预装 Node.js，不需要开 PowerShell。
++**下载 `dsh-console-1.7.8-setup.exe` 双击，按向导走。** 欢迎页 → 选目录 → 勾选项 → 进度 → 完成。不需要预装 Node.js，不需要开 PowerShell。
 +
 +向导里可选：是否顺便装 DeepSeek Harness、pnpm 与推荐插件（不勾就只装控制台本体）、是否创建桌面快捷方式、完成后是否启动。进度页会实时滚动脚本输出，卡住时能看到卡在哪一步。
 +
 +卸载：从「设置 → 应用 → 已安装的应用 → DSH Console」，或开始菜单「DSH Console → 卸载 DSH Console」。卸载向导先列清楚要删什么，再让你决定是否保留 dsh、是否连会话数据一起删。
 +
-+装过旧版的话，安装器会先说"检测到 1.7.x，将升级到 1.7.7"，配置和会话都保留。
++装过旧版的话，安装器会先说"检测到 1.7.x，将升级到 1.7.8"，配置和会话都保留。
 +
 +想用命令行：`setup.exe /S`（静默）、`/D=路径`（装到指定目录），旧参数 `-dir <目录>`、`-no-start` 也认。`-dir` 后面带空格的路径请改用 `/D=路径`（放在命令最后）。
 +
@@ -3038,8 +3269,8 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/setup.cmd b/setup.cmd
 +pause
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/test/console.test.js b/test/console.test.js
 --- a/test/console.test.js	1970-01-01 07:30:00.000000000 +0730
-+++ b/test/console.test.js	2026-12-12 01:32:53.739962116 +0800
-@@ -0,0 +1,1189 @@
++++ b/test/console.test.js	2026-12-12 01:37:13.365517665 +0800
+@@ -0,0 +1,1234 @@
 +#!/usr/bin/env node
 +/**
 + * DSH Console 测试套件。
@@ -4229,6 +4460,51 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/test/console.test.js b/test/cons
 +    assert.match(ps, /dsh-console-launch\.vbs/);
 +  });
 +});
++
++describe("1.7.8：脚本层边界与 Linux 启动器", () => {
++  const read = (name) => fs.readFileSync(path.join(APP, name), "utf8");
++
++  test("uninstall.ps1 在桌面路径为空时不会崩（服务/远程会话）", () => {
++    const ps = read("uninstall.ps1");
++    assert.match(ps, /IsNullOrWhiteSpace\(\$DesktopDir\)/, "GetFolderPath 返回空时 Join-Path 会抛错，Stop 模式下整个卸载中断");
++    assert.match(ps, /IsNullOrWhiteSpace\(\$Root\)/, "APPDATA/ProgramData 为空时同样会崩");
++  });
++
++  test("install.ps1 不会拼出以分号开头的用户 PATH", () => {
++    const ps = read("install.ps1");
++    assert.ok(!ps.includes('"$UserPath;$Target"'), "用户 PATH 为空时会写成 ;C:\\...");
++    assert.match(ps, /TrimEnd\(';'\)/);
++  });
++
++  test("launch.ps1 用 /api/health 区分端口占用", () => {
++    const ps = read("launch.ps1");
++    assert.match(ps, /\/api\/health/, "只探 TCP 会把别的程序误判成已在运行，然后打开错页面");
++    assert.match(ps, /HasExited/, "进程秒退时还等满 30 秒");
++  });
++
++  test("launch.ps1 给 IPv6 地址加方括号", () => {
++    assert.match(read("launch.ps1"), /\$hostPart = "\[\$hostPart\]"/);
++  });
++
++  test("Linux 启动器存在且可执行", () => {
++    const file = path.join(APP, "dsh-console-launch.sh");
++    assert.ok(fs.existsSync(file), "缺 dsh-console-launch.sh，应用菜单项点了没反应");
++    const mode = fs.statSync(file).mode;
++    assert.ok(mode & 0o111, "没有可执行位，.desktop 的 Exec 会失败");
++  });
++
++  test("desktop 入口不再开终端、带图标", () => {
++    const sh = read("bootstrap.sh");
++    assert.ok(!/Terminal=true\nCategories/.test(sh) || sh.includes("if [ -x \"$PREFIX/dsh-console-launch.sh\" ]"), "仍在用终端前台启动");
++    assert.match(sh, /Terminal=false/);
++    assert.match(sh, /Icon=\$PREFIX\/assets\/app.png/, "应用菜单里会是空白图标");
++  });
++
++  test("Linux 图标与安装复制清单", () => {
++    assert.ok(fs.existsSync(path.join(APP, "assets", "app.png")));
++    assert.match(read("install.sh"), /dsh-console-launch\.sh/, "zip 安装后桌面入口指向不存在的文件");
++  });
++});
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/ui.html b/ui.html
 --- a/ui.html	2026-12-10 23:59:43.000000000 +0800
 +++ b/ui.html	2026-12-12 01:08:42.000000000 +0800
@@ -4346,8 +4622,8 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/ui.html b/ui.html
        return api("/api/config", { method: "POST", body: proxyBody() })
 diff -ruN '--exclude=*.png' '--exclude=*.ico' a/uninstall.ps1 b/uninstall.ps1
 --- a/uninstall.ps1	2026-12-10 23:59:43.000000000 +0800
-+++ b/uninstall.ps1	2026-12-12 01:29:17.062329938 +0800
-@@ -1,18 +1,176 @@
++++ b/uninstall.ps1	2026-12-12 01:36:10.138625854 +0800
+@@ -1,18 +1,184 @@
 -﻿# dsh-console Windows 卸载脚本
 +﻿# dsh-console 卸载向导（Windows）
 +#
@@ -4382,8 +4658,8 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/uninstall.ps1 b/uninstall.ps1
 +
 +if (-not (Test-Path (Join-Path $Target "dsh-console.js")) -and -not (Test-Path (Join-Path $Target "dsh-console.cmd"))) {
 +    throw "$Target 不像 dsh-console 安装目录，已中止"
- }
- 
++}
++
 +# ---------- 1) 说清楚要删什么，问一次 ----------
 +if (-not $Yes) {
 +    Write-Host ""
@@ -4417,26 +4693,34 @@ diff -ruN '--exclude=*.png' '--exclude=*.ico' a/uninstall.ps1 b/uninstall.ps1
 +    Say "已移除开机启动项"
 +} else {
 +    Say "没有找到开机启动项"
-+}
-+
+ }
+ 
 +# ---------- 2.5) 快捷方式 ----------
 +# 图形卸载器会自己删，但 `dsh-console uninstall` 和 zip 安装这两种路径不会，
 +# 删完程序目录却留下快捷方式，桌面上就多一个点不开的白色图标。
 +$ShortcutCount = 0
++# Join-Path 传空串会直接抛错，而本脚本是 $ErrorActionPreference = "Stop"：
++# 在无桌面会话（服务、SYSTEM、远程）里 GetFolderPath("Desktop") 返回空，
++# 卸载就会卡在这一步，后面的停进程、删目录全不执行。
 +$DesktopDir = [Environment]::GetFolderPath("Desktop")
-+foreach ($Lnk in @(
-+    (Join-Path $DesktopDir "DSH Console.lnk"),
-+    (Join-Path $DesktopDir "dsh-console.lnk")
-+)) {
++$ShortcutFiles = @()
++if (-not [string]::IsNullOrWhiteSpace($DesktopDir)) {
++    $ShortcutFiles += (Join-Path $DesktopDir "DSH Console.lnk")
++    $ShortcutFiles += (Join-Path $DesktopDir "dsh-console.lnk")
++}
++foreach ($Lnk in $ShortcutFiles) {
 +    if (Test-Path $Lnk) {
 +        Remove-Item $Lnk -Force -ErrorAction SilentlyContinue
 +        $ShortcutCount++
 +    }
 +}
-+foreach ($MenuRoot in @(
-+    (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"),
-+    (Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs")
-+)) {
++$MenuRoots = @()
++foreach ($Root in @($env:APPDATA, $env:ProgramData)) {
++    if (-not [string]::IsNullOrWhiteSpace($Root)) {
++        $MenuRoots += (Join-Path $Root "Microsoft\Windows\Start Menu\Programs")
++    }
++}
++foreach ($MenuRoot in $MenuRoots) {
 +    $MenuDir = Join-Path $MenuRoot "DSH Console"
 +    if (Test-Path $MenuDir) {
 +        Remove-Item $MenuDir -Recurse -Force -ErrorAction SilentlyContinue

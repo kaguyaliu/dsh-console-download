@@ -1083,3 +1083,73 @@ NSIS 的代价是界面是经典样式（不是网页那种现代感），但换
 发现方式：`git status` 里出现 `M releases/dsh-console-1.7.6-setup.exe`，而本轮根本没打算改 1.7.6。处理：从 Gitee 重新下载线上 1.7.6（哈希回到 `3e1d9ba6…`），重跑 `sign` 与 `verify`，再用 `sha256sum -c SHA256SUMS` 全量复核 35 个文件。
 
 根因是构建脚本没有"只验证"的出口。已加第二个参数：`./build-installer.sh 1.7.7 /tmp/verify-build.exe`，产物只写 /tmp。验证本次 1.7.7 在 /tmp 重编与 `releases/` 里的产物哈希完全相同（`ab864388…`），说明 NSIS 构建确定性没问题，也说明以后做语法验证不会再误伤已发布文件。
+
+## 二十八、脚本层审计：六处边界缺陷（2026-12-12，产出 1.7.8）
+
+### 28.1 这轮怎么找的
+
+前几轮偏功能，这轮专门打边界：
+
+1. **真跑**。在 Linux 上起一个真实控制台实例（独立 `DSH_CONSOLE_HOME`、独立端口），用 curl 把 20 个 API 端点逐个打一遍，包括非法参数（`lines=0`、`lines=abc`、`lines=-5`、`lines=999999`）。
+2. **无头浏览器**。`chromium --headless=new --dump-dom` 打开带 token 的页面，确认前端 JS 真的执行（DOM 里出现 15 处由 JS 生成的 `plugin-row` / `setup-step`），并从 stderr 抓 console 输出——只有一个浏览器自带的"password field not in form"提示，代码层面无报错。
+3. **脚本层逐行推演**。Windows 三个 ps1 与 Linux 四个 sh 按"最坏环境"过一遍：无桌面会话、PATH 为空、端口被别人占、IPv6、进程秒退。
+4. **实跑新启动器**。`dsh-console-launch.sh` 在 Linux 上能真跑，三种场景都验了（见 28.5）。
+
+### 28.2 两个会让功能直接失效的
+
+**`uninstall.ps1` 在无桌面会话里崩在第一步。** 1.7.7 加的快捷方式清理这么写：
+
+```powershell
+$DesktopDir = [Environment]::GetFolderPath("Desktop")
+foreach ($Lnk in @((Join-Path $DesktopDir "DSH Console.lnk"), ...)) { ... }
+```
+
+服务账户、远程会话、部分精简系统上 `GetFolderPath("Desktop")` 返回空串，`Join-Path` 收到空串直接抛 `Cannot bind argument to parameter 'Path' because it is an empty string.`。脚本开头是 `$ErrorActionPreference = "Stop"`，异常一路冒出去，**停控制台进程、删程序目录、清 PATH 全部没执行**——界面上看是"卸载完成"，实际只删了个快捷方式。改成空值就跳过对应分支，`APPDATA` / `ProgramData` 同样处理。
+
+**`install.sh` 漏拷启动器。** 1.7.7 让 `.desktop` 指向 `dsh-console-launch.sh`，但 `install.sh` 的复制清单还是老的七个文件。用 zip 解压 + `install.sh` 装完，`Exec` 指向一个不存在的文件——双击应用菜单项没有任何反应，只能重跑 bootstrap。
+
+### 28.3 启动器的三个误判
+
+1. **端口被别的程序占着 → 误判成"已在运行"**。原来只探 TCP：端口通就打开浏览器。如果用户先开了别的服务占了 3088，双击图标会把浏览器送到那个服务上（401 或一片乱码）。改成请求 `/api/health`，只有 DSH Console 自己应答 `{ok:true,version:...}` 才认；TCP 通但 health 不通则明确报"端口被别的程序占用"。
+2. **进程秒退还等满 30 秒**。`serve` 遇到 EADDRINUSE、Node 版本不足、依赖缺失都是立即退出，而启动器还在每 500 ms 轮询端口，用户干等半分钟才看到一句"起不来"。改用 `-PassThru` 拿进程对象，`HasExited` 一为真就带退出码和日志尾部报错。
+3. **IPv6 地址拼出无效 URL**。`consoleHost` 允许 IPv6 字面量，而 `http://fe80::1:3088/` 不是合法 URL——必须 `[fe80::1]`。补了方括号。
+
+另外 `Test-Port` 里 `TcpClient` 从不 `Dispose`，30 秒轮询最多漏 60 个 socket，顺手改成 `finally { $client.Dispose() }`。
+
+### 28.4 Linux 侧的两个体验缺陷
+
+`bootstrap.sh` 生成的 `.desktop` 是：
+
+```
+Exec="$BIN_DIR/dsh-console" serve
+Terminal=true
+```
+
+双击 = 开一个终端跑前台进程，浏览器要用户自己去 `serve.log` 里翻带 token 的地址；而且没有 `Icon=`，应用菜单里显示空白图标。1.7.7 刚把 Windows 的"双击=开浏览器"做对，Linux 这边还是旧样子。
+
+新增 `dsh-console-launch.sh`（Windows 版 launch.ps1 的 sh 对应物），`.desktop` 改成：
+
+```
+Exec="$PREFIX/dsh-console-launch.sh"
+Icon=$PREFIX/assets/app.png
+Terminal=false
+```
+
+图标从同一套 SVG 路径渲染成 256×256 PNG（`assets/app.png`，与 `app.ico` 同源）。
+
+`install.sh` 里还有一个 `set -e` 陷阱：想给新增的启动器补可执行位，写成 `[ -f x ] && chmod +x x` 的话，文件不存在时条件为假、整条命令返回 1，脚本直接退出。改成 `if ... then ... fi`。
+
+### 28.5 启动器实测（Linux，真跑）
+
+| 场景 | 结果 |
+|---|---|
+| 首次双击（无实例） | 0.66 s 返回 0，`serve.log` 正常，端口 3088 进入 LISTEN |
+| 再双击（已运行） | 0.22 s 返回 0，不重复起进程 |
+| 端口被 `python -m http.server` 占着 | 立即报"端口 3089 被别的程序占用，但它不是 DSH Console"，退出码 1，不打开错误页面 |
+
+### 28.6 发布
+
+- 测试 100 → **107**（空路径保护、PATH 前导分号、health 探测、`HasExited`、IPv6 方括号、launch.sh 可执行位、`.desktop` 的 `Terminal=false` 与 `Icon=`、install.sh 复制清单）。
+- `7z x` 解出 **32 个文件**，与 dist 逐字节一致；`Subsystem = Windows GUI`；包内 `launch.sh` 通过 `sh -n`。
+- 1.7.8：tar 1267320 B / zip 1272707 B / **setup.exe 1453073 B**；`SHA256SUMS` 38 行，`verify` 通过，`sha256sum -c` 全量匹配。
+- 流程教训：这轮先打了包再改 CHANGELOG/README，导致包内文档是旧的，只能重打 tar/zip、重编 exe、重算哈希。以后文档改完再打包。

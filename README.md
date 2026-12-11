@@ -3,7 +3,7 @@
 DeepSeek Harness 的独立控制台：在浏览器里管理 dsh 的启停、插件、反向代理、日志和更新。
 
 > 作者：辉夜 · 邮箱：jmagi563ckbz1@163.com
-> 最新版本：**1.7.7**（以 [releases/latest](https://gitee.com/kaguyaliu/dsh-console-download/releases/latest) 为准，这一行可能没跟着改）
+> 最新版本：**1.7.8**（以 [releases/latest](https://gitee.com/kaguyaliu/dsh-console-download/releases/latest) 为准，这一行可能没跟着改）
 
 本仓库只放安装包、截图与自动更新说明，**不含源代码**。
 
@@ -11,11 +11,11 @@ DeepSeek Harness 的独立控制台：在浏览器里管理 dsh 的启停、插�
 
 | 平台 | 文件 | 说明 |
 |---|---|---|
-| **Windows** | `dsh-console-1.7.7-setup.exe` | 图形向导：欢迎 → 选目录 → 选项 → 进度 → 完成，自包含（约 1.4 MB），不用解压、不用预装 Node.js。装完双击桌面图标直接打开控制台 |
-| Windows / Linux / macOS 通用 | `dsh-console-1.7.7.zip` 或 `.tar.gz` | 解压即用；附带引导脚本，会自动下载并校验 Node.js 24.9 |
+| **Windows** | `dsh-console-1.7.8-setup.exe` | 图形向导：欢迎 → 选目录 → 选项 → 进度 → 完成，自包含（约 1.4 MB），不用解压、不用预装 Node.js。装完双击桌面图标直接打开控制台 |
+| Windows / Linux / macOS 通用 | `dsh-console-1.7.8.zip` 或 `.tar.gz` | 解压即用；附带引导脚本，会自动下载并校验 Node.js 24.9 |
 | 校验值 | `SHA256SUMS` + `SHA256SUMS.sig` | 清单用 Ed25519 签名，公钥内置在程序里 |
 
-Windows 的 `-setup.exe` 在 1.6.4–1.7.2 之间停过一阵，1.7.3 起恢复，1.7.5 起换成图形向导，1.7.6 补上图标、识别旧版并提示升级，1.7.7 让桌面快捷方式双击后直接打开浏览器（不再留一个最小化黑窗口）。装过旧版的话，运行新安装器会先问一句要不要升级，配置和会话都保留。它**没有代码签名**，首次运行会弹「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」即可——免费方案做不到消除这个提示。
+Windows 的 `-setup.exe` 在 1.6.4–1.7.2 之间停过一阵，1.7.3 起恢复，1.7.5 起换成图形向导，1.7.6 补上图标、识别旧版并提示升级，1.7.7 让桌面快捷方式双击后直接打开浏览器（不再留一个最小化黑窗口），1.7.8 修了卸载在无桌面会话下崩溃、启动器误判端口占用等脚本问题。装过旧版的话，运行新安装器会先问一句要不要升级，配置和会话都保留。它**没有代码签名**，首次运行会弹「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」即可——免费方案做不到消除这个提示。
 
 ## 安装
 
@@ -25,7 +25,7 @@ Windows 的 `-setup.exe` 在 1.6.4–1.7.2 之间停过一阵，1.7.3 起恢复�
 
 | 系统 | 双击这个文件 | 会发生什么 |
 |---|---|---|
-| Windows | `dsh-console-1.7.7-setup.exe`（先单独下载，不用解压） | 图形向导：可选目录与组件，进度页实时显示脚本输出，装完注册到「设置 → 应用」 |
+| Windows | `dsh-console-1.7.8-setup.exe`（先单独下载，不用解压） | 图形向导：可选目录与组件，进度页实时显示脚本输出，装完注册到「设置 → 应用」 |
 | Windows | 或压缩包里的 `setup.cmd` | 调用 `bootstrap.ps1` 跑完整流程，结束后停住显示结果（失败会给出原因） |
 | macOS | `install.command` | 打开「终端」跑 `bootstrap.sh`；首次被 Gatekeeper 拦就右键「打开」，或 `chmod +x install.command bootstrap.sh` |
 | Linux | — | 终端里跑 `sh bootstrap.sh`（桌面双击 .sh 默认是打开文本编辑器，不可靠） |
@@ -39,7 +39,7 @@ powershell -ExecutionPolicy Bypass -File .\bootstrap.ps1
 
 ```bash
 # Linux / macOS
-tar -xzf dsh-console-1.7.7.tar.gz && cd dsh-console-1.7.7
+tar -xzf dsh-console-1.7.8.tar.gz && cd dsh-console-1.7.8
 sh bootstrap.sh
 ```
 
