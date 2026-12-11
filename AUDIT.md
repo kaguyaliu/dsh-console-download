@@ -641,3 +641,60 @@ getStatus → 未运行则 startDsh / 已托管则参数不一致就 stopDsh+sta
 ### 17.4 测试与产物
 
 用例 75 → 76。1.6.8 已打包签名，回归确认：`/api/proxy` 现在返回"请先启用反向代理"，`/api/plugins/update` 立刻返回"未找到 dsh"。
+
+## 十八、第七轮：卸载与配置路径复查（2026-12-11，产出 1.6.9）
+
+这一轮只看前六轮没细读的部分：`readAccessUrl` / `onlineUrl` / `dshArgs` / `proxyCertInfo` / `statusCommand` / `applyConfig` / `ui.html` 前 700 行 / `uninstall.sh` / `bootstrap.ps1`。结论是前面的安装与更新链路已经比较稳，**问题集中在"卸载"和"改配置"这两条没人走过的路上**。
+
+### 18.1 卸载之后进程还活着（最严重）
+
+`uninstall.sh` 里停进程那段的判断写反了：
+
+```sh
+[ "$pid" = "$$" ] || continue     # 只有 pid 等于自己才往下走，其余全跳过
+```
+
+本意是"跳过自己和父进程"，实际变成"除了自己都不管"。这段从加进来就没生效过——程序目录删掉了，`dsh-console.js serve` 还在跑、端口还占着，用户只能重启系统或者手动 kill。
+
+实测复现：卸载后 `ss -lptn 'sport = :3161'` 仍显示监听，`ps` 里进程在。修为：
+
+```sh
+if [ "$pid" = "$$" ] || [ "$pid" = "$PPID" ]; then continue; fi
+```
+
+再实测：输出"已停止进程 1424"，端口释放、进程消失。
+
+### 18.2 反代监听地址完全不校验
+
+`proxy.host` 直接写进配置。填 `abc` 也能保存成功，直到下次 `server.listen` 才抛 `ENOTFOUND`，而那时错误信息里看不出是哪个字段的问题。新增 `isValidProxyHost()`：允许 `0.0.0.0`、`::`（本来就是给对外用的）和任意合法 IPv4/IPv6，域名与乱串一律拒绝、不落盘，顺带 trim 掉首尾空格。接在 `applyConfig` 里。
+
+### 18.3 改控制台端口没有任何反馈
+
+控制台监听地址是启动参数，保存不会热生效。原来默默存下，用户重启发现旧地址打不开、又不知道新地址是哪个。现在 `applyConfig` 返回 `needsConsoleRestart`，路由透出该字段，界面提示"控制台监听地址已修改，重启控制台后生效"。
+
+### 18.4 按钮被无条件点亮
+
+`withBusy()` 的 `finally` 里一律把按钮恢复成可点，把"运行中/更新中"这类本该禁用的按钮又放开——插件正在更新时按钮能再点，点了只收到"插件更新正在进行"。新增 `applyButtonStates()`：先解开本按钮，再按 `state.status` / `state.proxy` / `state.pluginRunning` 重算；`loadPlugins` 里记录 `state.pluginRunning`。
+
+### 18.5 连续弹两个确认框，第二个看不见
+
+关闭有 160ms 收起动画，期间新弹窗被 `hidden = true` 打中，用户看到"点了没反应"（Promise 其实还挂着）。加 `modalHideTimer`，打开时先 `clearTimeout`。
+
+### 18.6 Windows 引导的 TLS
+
+`bootstrap.ps1` 在 PowerShell 5.1 下默认协议可能还是 TLS 1.0，而 nodejs.org 只接受 1.2+，表现为"基础连接已经关闭"。已显式 `[Net.ServicePointManager]::SecurityProtocol = 'Tls12'`。
+
+### 18.7 测试与产物
+
+用例 76 → 80，新增：反代监听地址非法被拒、`0.0.0.0` 与 `::` 放行、改控制台端口返回 `needsConsoleRestart`、卸载脚本"跳过自身而非只处理自身"的静态断言（断言需过滤注释行——注释里提到旧写法，首版因此误报）。
+
+发布实测（走真实 Gitee CDN，不是本地模拟）：抓一份 1.6.3 客户端，`DSH_CONSOLE_HOME` 指向空目录，`serve --port 3171` 启动，14 秒后日志出现"检测到新版本 1.6.9，开始自动更新"→"应用更新包，控制台即将重启"，重启后 `version` 报 1.6.9、`/api/status` 正常、备份记录 `{"version":"1.6.3"}` 写入。线上 `SHA256SUMS.sig` 用包内置公钥验签通过，两个包下载回来的哈希与本地一致。
+
+### 18.8 这轮暴露的一个升级路径事实
+
+上面那次 1.6.3 → 1.6.9 的实测里，控制台重启后落在 **3088**（配置端口），不是原来的 3171。查明原因：重启动作是**旧版本**发起的，1.6.3 的 `performUpdate` 根本没有把 `--port` 传给新进程，`spawn` 时只给了 `apply.js appDir root spawn` 四个参数。参数保留（`restartArgs()`）是 1.6.6 才加的，所以：
+
+- 从 1.6.3 直接跳到 1.6.9 的用户，如果命令行带过 `--port`，这一次会落到配置端口，需要手动再起一次；
+- 从 1.6.9 往后升级不会再丢，实测 `restartArgs()` 对 `serve --port 3171`、`--port=3087`、`serve --host 0.0.0.0` 均正确保留。
+
+这条没法在旧客户端里修（代码已经在用户机器上），只能写进更新说明。已加到 CHANGELOG 1.6.9 的"升级提示"。

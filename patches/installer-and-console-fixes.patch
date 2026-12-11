@@ -1,7 +1,19 @@
 diff -ruN a/bootstrap.ps1 b/bootstrap.ps1
---- a/bootstrap.ps1	2026-12-11 12:18:41.551759603 +0800
-+++ b/bootstrap.ps1	2026-12-11 12:18:41.559759564 +0800
-@@ -57,7 +57,10 @@
+--- a/bootstrap.ps1	2026-12-11 12:37:54.612268997 +0800
++++ b/bootstrap.ps1	2026-12-11 12:37:54.625269039 +0800
+@@ -4,6 +4,11 @@
+ )
+ 
+ $ErrorActionPreference = "Stop"
++# Windows PowerShell 5.1 默认可能还在用 TLS 1.0，nodejs.org 只接受 1.2+，
++# 表现为 invoke-webrequest 报“基础连接已经关闭”，看不出真实原因。
++try {
++    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.ServicePointManager]::SecurityProtocol
++} catch { }
+ $Self = Split-Path -Parent $MyInvocation.MyCommand.Path
+ 
+ function Test-Node {
+@@ -57,7 +62,10 @@
          if ($Actual -ne $Expected.ToLower()) { throw "Node.js 安装包 SHA256 校验失败" }
          Write-Host "[bootstrap] SHA256 校验通过"
      } else {
@@ -14,8 +26,8 @@ diff -ruN a/bootstrap.ps1 b/bootstrap.ps1
  
      if (Test-Path $Dest) { Remove-Item $Dest -Recurse -Force }
 diff -ruN a/bootstrap.sh b/bootstrap.sh
---- a/bootstrap.sh	2026-12-11 12:18:41.551759603 +0800
-+++ b/bootstrap.sh	2026-12-11 12:18:41.558759569 +0800
+--- a/bootstrap.sh	2026-12-11 12:37:54.612268997 +0800
++++ b/bootstrap.sh	2026-12-11 12:37:54.623269033 +0800
 @@ -37,21 +37,63 @@
      aarch64|arm64) NODE_ARCH="arm64" ;;
      *) fail "不支持的 CPU 架构: $ARCH" ;;
@@ -89,9 +101,30 @@ diff -ruN a/bootstrap.sh b/bootstrap.sh
    say "已准备 Node.js $NODE_VERSION"
 diff -ruN a/CHANGELOG.md b/CHANGELOG.md
 --- a/CHANGELOG.md	1970-01-01 07:30:00.000000000 +0730
-+++ b/CHANGELOG.md	2026-12-11 12:18:41.558759569 +0800
-@@ -0,0 +1,161 @@
++++ b/CHANGELOG.md	2026-12-11 12:37:54.623269033 +0800
+@@ -0,0 +1,182 @@
 +# 更新日志
++
++## 1.6.9
++
++这一版是"检查有没有 bug"查出来的，重点是**卸载**和**改配置**这两条路径——之前几轮都在看安装和更新，卸载只在代码层面看过。
++
++### 修复
++
++- **卸载之后控制台进程还在跑，端口继续占着**。`uninstall.sh` 里想跳过自己和父进程，写成了 `[ "$pid" = "$$" ] || continue`——逻辑是反的：只有 pid 等于自己才往下走，其余全被 `continue` 跳过。结果这段"停掉仍在运行的 serve 进程"从来没有生效过：程序目录被删了，进程还活着、端口不放，用户只能重启系统。实测复现：卸载后 `ss` 仍显示 3161 被占、`ps` 里 `dsh-console.js serve` 还在。修复后实测：卸载输出"已停止进程 1424"，端口释放、进程消失。
++- **反代监听地址完全不校验**。`proxy.host` 直接写进配置，填个 `abc` 也会保存成功，直到下次 `server.listen` 才抛 `ENOTFOUND`。现在按 IP 校验，允许 `0.0.0.0` 和 `::`（就是要对外），域名和乱填的字符串一律拒绝，且不落盘。
++- **改控制台端口没有任何反馈**。控制台的监听地址是启动参数，保存后不会热生效。原来默默存下，用户重启发现旧地址打不开、新地址不知道是哪个。现在保存时接口返回 `needsConsoleRestart`，界面提示"控制台监听地址已修改，重启控制台后生效"。
++- **按钮在操作结束后被无条件点亮**。`withBusy()` 的 `finally` 一律把按钮恢复成可点，把"运行中/更新中"这类本该禁用的按钮又放开——比如插件正在更新，按钮却能再点，点了只会收到一句"插件更新正在进行"。现在按当前状态重新计算（`applyButtonStates()`）。
++- **连续弹两个确认框时，第二个会被前一个的收尾动画隐藏**。关闭有 160ms 收起动画，期间新弹窗被 `hidden = true` 打中，用户看到的是"点了没反应"（其实 Promise 还挂着）。现在打开时先清掉旧的隐藏定时器。
++- **Windows 一键安装在校验下载时可能报"基础连接已经关闭"**。Windows PowerShell 5.1 默认协议可能还是 TLS 1.0，而 nodejs.org 只接受 1.2+。已显式启用 TLS 1.2。
++
++### 测试
++
++用例 76 → 80：反代监听地址非法被拒、`0.0.0.0`/`::` 放行、改控制台端口返回 `needsConsoleRestart`、卸载脚本跳过自身而非"只处理自身"的静态断言。
++
++```bash
++npm test   # 80 passed
++```
 +
 +## 1.6.8
 +
@@ -254,14 +287,14 @@ diff -ruN a/CHANGELOG.md b/CHANGELOG.md
 +- 首个带自动更新的版本。
 \ No newline at end of file
 diff -ruN a/dsh-console.js b/dsh-console.js
---- a/dsh-console.js	2026-12-11 12:18:41.551759603 +0800
-+++ b/dsh-console.js	2026-12-11 12:18:41.559759564 +0800
+--- a/dsh-console.js	2026-12-11 12:37:54.611268993 +0800
++++ b/dsh-console.js	2026-12-11 12:37:54.625269039 +0800
 @@ -19,9 +19,10 @@
  const crypto = require("crypto");
  const { spawn, spawnSync } = require("child_process");
  
 -const VERSION = "1.6.3";
-+const VERSION = "1.6.8";
++const VERSION = "1.6.9";
  const PNPM_VERSION = "9.15.9";
  const IS_WIN = process.platform === "win32";
 +const IS_MAC = process.platform === "darwin";
@@ -854,10 +887,24 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    });
  }
  
-@@ -1348,46 +1529,59 @@
+@@ -1341,56 +1522,81 @@
+   return typeof value === "string" && net.isIP(value) !== 0 && value !== "0.0.0.0" && value !== "::";
+ }
+ 
++// 反代监听地址允许 0.0.0.0 / ::（就是要对外），但不允许随便写个字符串——
++// 原来 proxy.host 完全不校验，填错后要到 server.listen 才抛 ENOTFOUND/EADDRNOTAVAIL。
++function isValidProxyHost(value) {
++  return typeof value === "string" && (value === "0.0.0.0" || value === "::" || net.isIP(value) !== 0);
++}
++
+ function isValidPort(value) {
+   const port = Number(value);
+   return Number.isInteger(port) && port >= 1 && port <= 65535;
+ }
  
  function applyConfig(config, body) {
-   const previous = { host: config.host, port: config.port };
+-  const previous = { host: config.host, port: config.port };
++  const previous = { host: config.host, port: config.port, consoleHost: config.consoleHost, consolePort: config.consolePort };
 +  // 先在副本上算完整结果，全部校验通过再一次性写回。
 +  // 原来的写法边校验边赋值，proxy 段校验失败时前面的改动已经进了内存里的
 +  // config（没落盘也没回滚），表现为“保存失败但部分设置已生效”。
@@ -896,6 +943,9 @@ diff -ruN a/dsh-console.js b/dsh-console.js
 +  const proxyInput = body.proxy && typeof body.proxy === "object" ? body.proxy : null;
 +  if (proxyInput) {
 +    if (proxyInput.port !== undefined && !isValidPort(proxyInput.port)) throw new Error("反代端口无效");
++    if (proxyInput.host !== undefined && !isValidProxyHost(String(proxyInput.host).trim())) {
++      throw new Error("反代监听地址必须是 IP 地址（可用 0.0.0.0 表示所有网卡）");
++    }
 +    if (proxyInput.publicHost !== undefined) {
 +      const value = String(proxyInput.publicHost).trim();
        if (value && !/^[A-Za-z0-9._:\-\[\]]+$/.test(value)) throw new Error("对外域名/IP 格式无效");
@@ -926,7 +976,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
 +  if (proxyInput) {
 +    const proxy = next.proxy;
 +    if (proxyInput.enabled !== undefined) proxy.enabled = Boolean(proxyInput.enabled);
-+    if (proxyInput.host !== undefined) proxy.host = String(proxyInput.host);
++    if (proxyInput.host !== undefined) proxy.host = String(proxyInput.host).trim();
 +    if (proxyInput.port !== undefined) proxy.port = Number(proxyInput.port);
 +    if (proxyInput.publicHost !== undefined) proxy.publicHost = String(proxyInput.publicHost).trim();
 +    if (proxyInput.username !== undefined) proxy.username = String(proxyInput.username).trim();
@@ -942,7 +992,13 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    return {
      config: publicConfig(config),
      needsRestart: previous.host !== config.host || previous.port !== config.port,
-@@ -1490,6 +1684,10 @@
++    // 控制台自己的监听地址改了不会热生效，必须重启控制台。原来默默保存，
++    // 用户重启后发现旧地址打不开，且没有任何提示。
++    needsConsoleRestart: previous.consoleHost !== config.consoleHost || previous.consolePort !== config.consolePort,
+   };
+ }
+ 
+@@ -1490,6 +1696,10 @@
    }
    if (req.method === "POST" && url.pathname === "/api/plugins/update") {
      if (pluginSnapshot().running) throw new Error("插件更新正在进行，请稍候");
@@ -953,7 +1009,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      ensureHome();
      fs.writeFileSync(PLUGIN_LOG, "");
      const fd = fs.openSync(PLUGIN_LOG, "a");
-@@ -1501,6 +1699,7 @@
+@@ -1501,6 +1711,7 @@
        env: { ...process.env },
      });
      fs.closeSync(fd);
@@ -961,7 +1017,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      child.unref();
      writeJson(PLUGIN_STATE, { running: true, pid: child.pid, startedAt: Date.now() });
      sendJson(res, 200, { ok: true, message: "已开始更新插件" });
-@@ -1570,6 +1769,7 @@
+@@ -1570,6 +1781,7 @@
        env: { ...process.env },
      });
      fs.closeSync(fd);
@@ -969,7 +1025,22 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      child.unref();
      writeJson(SETUP_STATE, { running: true, pid: child.pid, startedAt: Date.now() });
      sendJson(res, 200, { ok: true, message: "已开始一键配置，请稍候…" });
-@@ -1605,7 +1805,15 @@
+@@ -1593,7 +1805,13 @@
+   if (req.method === "POST" && url.pathname === "/api/config") {
+     const body = await readBody(req);
+     const updated = applyConfig(config, body);
+-    sendJson(res, 200, { ok: true, message: "配置已保存", config: updated.config, needsRestart: updated.needsRestart });
++    sendJson(res, 200, {
++      ok: true,
++      message: "配置已保存",
++      config: updated.config,
++      needsRestart: updated.needsRestart,
++      needsConsoleRestart: updated.needsConsoleRestart,
++    });
+     return;
+   }
+   if (req.method === "GET" && url.pathname === "/api/proxy") {
+@@ -1605,7 +1823,15 @@
      const action = String(body.action || "");
      const result = await withOperationLock(async () => {
        if (action === "start") return startProxyAction(config);
@@ -986,7 +1057,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
        throw new Error("action 必须为 start / stop");
      });
      sendJson(res, 200, { ...result, proxy: { ...proxyStatus(), ...proxyCertInfo(config) }, status: await getStatus(config) });
-@@ -1617,16 +1825,28 @@
+@@ -1617,16 +1843,28 @@
  function startConsole(config) {
    const server = http.createServer((req, res) => {
      route(req, res, config).catch((error) => {
@@ -1018,7 +1089,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      server.once("error", onError);
      server.listen(config.consolePort, config.consoleHost, () => {
        server.removeListener("error", onError);
-@@ -1648,6 +1868,41 @@
+@@ -1648,6 +1886,41 @@
      fs.writeFileSync(file, content, "utf8");
      return `已添加开机启动项: ${file}`;
    }
@@ -1060,7 +1131,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    const unitDir = path.join(os.homedir(), ".config", "systemd", "user");
    fs.mkdirSync(unitDir, { recursive: true });
    const unit = [
-@@ -1657,8 +1912,9 @@
+@@ -1657,8 +1930,9 @@
      "",
      "[Service]",
      "Type=simple",
@@ -1072,7 +1143,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      "Restart=on-failure",
      "RestartSec=3",
      "",
-@@ -1684,6 +1940,16 @@
+@@ -1684,6 +1958,16 @@
        return "未找到开机启动项";
      }
    }
@@ -1089,7 +1160,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    const unitFile = path.join(os.homedir(), ".config", "systemd", "user", "dsh-console.service");
    spawnSync("systemctl", ["--user", "disable", "--now", "dsh-console.service"], { encoding: "utf8", timeout: 30000 });
    try {
-@@ -1739,14 +2005,15 @@
+@@ -1739,14 +2023,15 @@
  
  function doctorReport(config) {
    const detected = detectDsh(config);
@@ -1107,7 +1178,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      { name: "npm", ok: Boolean(npm), detail: npm || "未找到，请安装 Node.js" },
      { name: "pnpm", ok: true, detail: pnpm || "首次配置时自动安装 9.15.9" },
      { name: "DeepSeek Harness", ok: detected.ok, detail: detected.ok ? detected.version : detected.error },
-@@ -1759,32 +2026,51 @@
+@@ -1759,32 +2044,51 @@
  
  function doctor(config) {
    const detected = detectDsh(config);
@@ -1171,7 +1242,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
  }
  
  function httpGetText(url, redirects) {
-@@ -1796,8 +2082,23 @@
+@@ -1796,8 +2100,23 @@
          return reject(new Error("HTTP " + (res ? res.statusCode : "?")));
        }
        const chunks = [];
@@ -1197,7 +1268,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      }, redirects === undefined ? 5 : redirects);
    });
  }
-@@ -1810,10 +2111,30 @@
+@@ -1810,10 +2129,30 @@
          if (res) res.resume();
          return reject(new Error("HTTP " + (res ? res.statusCode : "?")));
        }
@@ -1230,7 +1301,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      }, redirects === undefined ? 5 : redirects);
    });
  }
-@@ -1856,6 +2177,8 @@
+@@ -1856,6 +2195,8 @@
      checkedAt: state.checkedAt || 0,
      lastError: state.lastError || "",
      appliedAt: state.appliedAt || 0,
@@ -1239,7 +1310,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      backupVersion: backup.version || "",
      backupAt: backup.at || 0,
    };
-@@ -1887,6 +2210,70 @@
+@@ -1887,6 +2228,70 @@
    });
  }
  
@@ -1310,7 +1381,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
  async function performUpdate(config, release, tag) {
    const assets = release.assets || [];
    const asset = assets.find((item) => /dsh-console-.*\.tar\.gz$/.test(item.name || ""));
-@@ -1906,23 +2293,28 @@
+@@ -1906,23 +2311,28 @@
    }
    if (!downloaded) throw new Error("下载更新包失败");
    const sumsAsset = assets.find((item) => /SHA256SUMS$/.test(item.name || ""));
@@ -1350,7 +1421,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    const roots = fs.readdirSync(stage).map((name) => path.join(stage, name)).filter((dir) => fs.existsSync(path.join(dir, "dsh-console.js")));
    if (!roots.length) throw new Error("更新包结构不正确");
    const appDir = __dirname;
-@@ -1943,12 +2335,13 @@
+@@ -1943,12 +2353,13 @@
    const applyScript = path.join(UPDATE_DIR, "apply.js");
    const restartMode = isSystemdManaged() ? "systemd" : "spawn";
    fs.writeFileSync(applyScript, APPLY_SCRIPT, "utf8");
@@ -1365,7 +1436,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    child.unref();
    writeUpdateState({ latest: tag, checkedAt: Date.now(), appliedAt: Date.now(), lastError: "" });
    log("应用更新包，控制台即将重启...");
-@@ -1960,11 +2353,16 @@
+@@ -1960,11 +2371,16 @@
    if (!manual && (setupSnapshot().running || installSnapshot().running)) return updateState();
    updateBusy = true;
    try {
@@ -1383,7 +1454,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
      if ((config.updateMode || "force") !== "force" && !manual) {
        log("发现新版本 " + tag + "，已按“提示后更新”策略等待确认");
        return updateState();
-@@ -1980,7 +2378,7 @@
+@@ -1980,7 +2396,7 @@
  }
  
  async function applyLatest(config) {
@@ -1392,7 +1463,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    const tag = String(release.tag_name || "").replace(/^v/, "");
    if (!isNewer(tag, VERSION)) return updateState();
    await performUpdate(config, release, tag);
-@@ -1999,13 +2397,20 @@
+@@ -1999,13 +2415,20 @@
    const restartMode = isSystemdManaged() ? "systemd" : "spawn";
    const applyScript = path.join(UPDATE_DIR, "apply.js");
    fs.writeFileSync(applyScript, APPLY_SCRIPT, "utf8");
@@ -1414,7 +1485,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    log("正在回滚到 " + backup.version + "...");
    setTimeout(() => process.exit(restartMode === "systemd" ? 1 : 0), 500);
    return { version: backup.version };
-@@ -2015,19 +2420,38 @@
+@@ -2015,19 +2438,38 @@
  const fs = require("fs");
  const path = require("path");
  const { spawn } = require("child_process");
@@ -1459,7 +1530,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
        cwd: appDir, detached: true, stdio: ["ignore", out, out], env: process.env,
      });
      child.on("error", (error) => {
-@@ -2044,27 +2468,31 @@
+@@ -2044,27 +2486,31 @@
  `;
  
  function startWatchdog(config) {
@@ -1499,7 +1570,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
        return;
      }
      writeState({ restartAttempts: attempts });
-@@ -2079,8 +2507,14 @@
+@@ -2079,8 +2525,14 @@
  }
  
  async function serve(config, options) {
@@ -1516,10 +1587,11 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    const server = await startConsole(config);
    log(`DSH Console ${VERSION}`);
    log(`控制台: http://${config.consoleHost}:${config.consolePort}/?token=${config.token}`);
-@@ -2209,6 +2643,11 @@
+@@ -2209,6 +2661,12 @@
  
  module.exports = {
    VERSION,
++  isValidProxyHost,
 +  validateProxyConfig,
 +  startProxyAction,
 +  CONFIG_FILE,
@@ -1528,7 +1600,7 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    defaultConfig,
    loadConfig,
    saveConfig,
-@@ -2253,6 +2692,8 @@
+@@ -2253,6 +2711,8 @@
    stopProxyAction,
    isValidHost,
    isValidPort,
@@ -1538,8 +1610,8 @@ diff -ruN a/dsh-console.js b/dsh-console.js
    LOG_FILE,
    HOME,
 diff -ruN a/install.ps1 b/install.ps1
---- a/install.ps1	2026-12-11 12:18:41.551759603 +0800
-+++ b/install.ps1	2026-12-11 12:18:41.558759569 +0800
+--- a/install.ps1	2026-12-11 12:37:54.613269000 +0800
++++ b/install.ps1	2026-12-11 12:37:54.622269030 +0800
 @@ -24,13 +24,13 @@
          Copy-Item $Source (Join-Path $Target $File) -Force
      }
@@ -1570,8 +1642,8 @@ diff -ruN a/install.ps1 b/install.ps1
  Write-Host "  2) 新开终端运行: dsh-console"
  Write-Host "  3) 打开终端里打印的带 token 地址"
 diff -ruN a/install.sh b/install.sh
---- a/install.sh	2026-12-11 12:18:41.551759603 +0800
-+++ b/install.sh	2026-12-11 12:18:41.558759569 +0800
+--- a/install.sh	2026-12-11 12:37:54.613269000 +0800
++++ b/install.sh	2026-12-11 12:37:54.623269033 +0800
 @@ -21,13 +21,24 @@
  
  say "安装到 $PREFIX"
@@ -1613,13 +1685,13 @@ diff -ruN a/install.sh b/install.sh
  say "  2) 启动控制台: dsh-console"
  say "  3) 打开终端里打印的带 token 地址"
 diff -ruN a/package.json b/package.json
---- a/package.json	2026-12-11 12:18:41.550759608 +0800
-+++ b/package.json	2026-12-11 12:18:41.558759569 +0800
+--- a/package.json	2026-12-11 12:37:54.610268990 +0800
++++ b/package.json	2026-12-11 12:37:54.623269033 +0800
 @@ -1,6 +1,6 @@
  {
    "name": "dsh-console",
 -  "version": "1.6.3",
-+  "version": "1.6.8",
++  "version": "1.6.9",
    "description": "Standalone cross-platform console for DeepSeek Harness Web (Windows / Linux / macOS, Node.js only)",
    "bin": {
      "dsh-console": "./dsh-console.js"
@@ -1634,8 +1706,8 @@ diff -ruN a/package.json b/package.json
    "engines": {
      "node": ">=18"
 diff -ruN a/presets/plugins.json b/presets/plugins.json
---- a/presets/plugins.json	2026-12-11 12:18:41.551759603 +0800
-+++ b/presets/plugins.json	2026-12-11 12:18:41.558759569 +0800
+--- a/presets/plugins.json	2026-12-11 12:37:54.613269000 +0800
++++ b/presets/plugins.json	2026-12-11 12:37:54.623269033 +0800
 @@ -7,24 +7,29 @@
        "label": "SkillHub 技能市场"
      },
@@ -1677,8 +1749,8 @@ diff -ruN a/presets/plugins.json b/presets/plugins.json
      {
        "spec": "@ebony-vinyl/dsh-our-free-model@3.0.1",
 diff -ruN a/README.md b/README.md
---- a/README.md	2026-12-11 12:18:41.551759603 +0800
-+++ b/README.md	2026-12-11 12:18:41.558759569 +0800
+--- a/README.md	2026-12-11 12:37:54.613269000 +0800
++++ b/README.md	2026-12-11 12:37:54.623269033 +0800
 @@ -8,7 +8,7 @@
  ## 环境要求
  
@@ -1690,8 +1762,8 @@ diff -ruN a/README.md b/README.md
  ## 快速开始
 diff -ruN a/test/console.test.js b/test/console.test.js
 --- a/test/console.test.js	1970-01-01 07:30:00.000000000 +0730
-+++ b/test/console.test.js	2026-12-11 12:18:41.558759569 +0800
-@@ -0,0 +1,962 @@
++++ b/test/console.test.js	2026-12-11 12:37:54.623269033 +0800
+@@ -0,0 +1,1011 @@
 +#!/usr/bin/env node
 +/**
 + * DSH Console 测试套件。
@@ -2237,6 +2309,43 @@ diff -ruN a/test/console.test.js b/test/console.test.js
 +    }
 +  });
 +
++  test("反代监听地址非法时被拒绝（原来完全不校验）", async () => {
++    const before = (await request("/api/config", { headers: auth() })).body.config;
++    const res = await request("/api/config", {
++      method: "POST",
++      headers: { ...auth(), "content-type": "application/json" },
++      raw: JSON.stringify({ proxy: { host: "not-an-ip" } }),
++    });
++    assert.strictEqual(res.body.ok, false);
++    assert.match(res.body.message, /反代监听地址/);
++    const after = (await request("/api/config", { headers: auth() })).body.config;
++    assert.strictEqual(after.proxy.host, before.proxy.host);
++  });
++
++  test("0.0.0.0 与 :: 允许作为反代监听地址", () => {
++    assert.strictEqual(console_.isValidProxyHost("0.0.0.0"), true);
++    assert.strictEqual(console_.isValidProxyHost("::"), true);
++    assert.strictEqual(console_.isValidProxyHost("127.0.0.1"), true);
++    assert.strictEqual(console_.isValidProxyHost("example.com"), false);
++    assert.strictEqual(console_.isValidProxyHost(""), false);
++  });
++
++  test("改控制台端口会返回 needsConsoleRestart，前端据此提示重启", async () => {
++    const before = (await request("/api/config", { headers: auth() })).body.config;
++    const next = before.consolePort === 3099 ? 3100 : 3099;
++    const res = await request("/api/config", {
++      method: "POST",
++      headers: { ...auth(), "content-type": "application/json" },
++      raw: JSON.stringify({ consolePort: next }),
++    });
++    assert.strictEqual(res.body.needsConsoleRestart, true);
++    await request("/api/config", {
++      method: "POST",
++      headers: { ...auth(), "content-type": "application/json" },
++      raw: JSON.stringify({ consolePort: before.consolePort }),
++    });
++  });
++
 +  test("反代配置不全时报反代错误，而不是先去动 dsh", async () => {
 +    // 以前的顺序是「起/重启 dsh → 再校验反代」，域名没填时会把正在跑的 dsh 重启一遍。
 +    // 现在要求：dsh 没装的情况下，点启动反代也应该先报反代自己的问题。
@@ -2403,6 +2512,18 @@ diff -ruN a/test/console.test.js b/test/console.test.js
 +  test("Windows 安装脚本先删目录再复制，避免 presets\\presets", () => {
 +    const text = fs.readFileSync(path.join(APP, "install.ps1"), "utf8").replace(/\r/g, "");
 +    assert.match(text, /Remove-Item \$To -Recurse -Force/);
++  });
++
++  test("uninstall.sh 会跳过自己和父进程，而不是只处理自己", () => {
++    // 只看真正的代码行，注释里提到旧写法不算
++    const text = fs
++      .readFileSync(path.join(APP, "uninstall.sh"), "utf8")
++      .split("\n")
++      .filter((line) => !/^\s*#/.test(line))
++      .join("\n");
++    // 旧写法 `[ "$pid" = "$$" ] || continue` 把判断写反了，导致这段停进程逻辑从不执行
++    assert.ok(!/\[ "\$pid" = "\$\$" \] \|\| continue/.test(text), "又写回了反的逻辑");
++    assert.match(text, /if \[ "\$pid" = "\$\$" \] \|\| \[ "\$pid" = "\$PPID" \]; then/);
 +  });
 +
 +  test("安装脚本用的是 @latest 而不是裸包名", () => {
@@ -2655,9 +2776,9 @@ diff -ruN a/test/console.test.js b/test/console.test.js
 +  });
 +});
 diff -ruN a/ui.html b/ui.html
---- a/ui.html	2026-12-11 12:18:41.551759603 +0800
-+++ b/ui.html	2026-12-11 12:18:41.559759564 +0800
-@@ -707,7 +707,14 @@
+--- a/ui.html	2026-12-11 12:37:54.613269000 +0800
++++ b/ui.html	2026-12-11 12:37:54.625269039 +0800
+@@ -707,9 +707,16 @@
    "use strict";
  
    var token = new URLSearchParams(location.search).get("token") || sessionStorage.getItem("dsh_console_token") || "";
@@ -2671,9 +2792,85 @@ diff -ruN a/ui.html b/ui.html
 +    }
 +  }
    var $ = function (id) { return document.getElementById(id); };
-   var state = { status: null, config: null, proxy: null, page: "service", logsTimer: null, pluginTimer: null };
+-  var state = { status: null, config: null, proxy: null, page: "service", logsTimer: null, pluginTimer: null };
++  var state = { status: null, config: null, proxy: null, page: "service", logsTimer: null, pluginTimer: null, pluginRunning: false };
  
-@@ -1327,6 +1334,10 @@
+   /* ---------- 主题 ---------- */
+   function applyTheme(theme) {
+@@ -742,8 +749,12 @@
+   }
+ 
+   var modalResolve = null;
++  var modalHideTimer = null;
+   function confirmDialog(message, options) {
+     options = options || {};
++    // 关窗有个 160ms 的收起动画。期间如果又弹出下一个确认框，
++    // 那个延时会把新弹窗直接隐藏掉，而 Promise 还挂着——表现是“点了没反应”。
++    if (modalHideTimer) { clearTimeout(modalHideTimer); modalHideTimer = null; }
+     return new Promise(function (resolve) {
+       modalResolve = resolve;
+       $("modal-title").textContent = options.title || "请确认";
+@@ -759,7 +770,8 @@
+     var resolve = modalResolve;
+     modalResolve = null;
+     $("modal").classList.remove("show");
+-    setTimeout(function () { $("modal").hidden = true; }, 160);
++    if (modalHideTimer) clearTimeout(modalHideTimer);
++    modalHideTimer = setTimeout(function () { $("modal").hidden = true; modalHideTimer = null; }, 160);
+     if (resolve) resolve(value);
+   }
+   $("modal-ok").addEventListener("click", function () { closeModal(true); });
+@@ -769,10 +781,32 @@
+     if (event.key === "Escape" && !$("modal").hidden) closeModal(false);
+   });
+ 
++  function setDisabled(id, value) { var el = $(id); if (el) el.disabled = Boolean(value); }
++  // 按钮的可用性应该由当前状态决定。withBusy 结束时无条件把按钮点亮，
++  // 会把“正在运行/正在更新”这类本该禁用的按钮又放开，用户点了只会收到一句报错。
++  function applyButtonStates() {
++    var st = state.status || {};
++    var proxyRunning = Boolean(state.proxy && state.proxy.enabled);
++    var setupRunning = Boolean((st.setup && st.setup.running) || (st.install && st.install.running));
++    setDisabled("btn-start", st.running);
++    setDisabled("btn-stop", !st.running);
++    setDisabled("btn-restart", !st.running);
++    setDisabled("btn-proxy-start", proxyRunning);
++    setDisabled("btn-proxy-stop", !proxyRunning);
++    setDisabled("btn-setup", setupRunning);
++    setDisabled("btn-plugins-update", Boolean(state.pluginRunning) || setupRunning);
++  }
++
+   async function withBusy(button, fn) {
+     if (button) { button.disabled = true; button.classList.add("loading"); }
+     try { return await fn(); }
+-    finally { if (button) { button.disabled = false; button.classList.remove("loading"); } }
++    finally {
++      if (button) {
++        button.classList.remove("loading");
++        button.disabled = false;
++        applyButtonStates();
++      }
++    }
+   }
+ 
+   function api(path, options) {
+@@ -1113,6 +1147,7 @@
+         return '<span class="chip ' + (installed ? "installed" : "") + '">' + (installed ? '<svg class="icon"><use href="#i-check"/></svg>' : "") + escapeHtml(plugin.label || plugin.spec) + '</span>';
+       }).join("");
+       var status = data.status || {};
++      state.pluginRunning = Boolean(status.running);
+       $("btn-plugins-update").disabled = Boolean(status.running);
+       $("btn-plugins-preset").disabled = Boolean(state.status && state.status.setup && state.status.setup.running);
+       var stateEl = $("plugins-state");
+@@ -1230,6 +1265,7 @@
+     return withBusy(button, function () {
+       return api("/api/config", { method: "POST", body: body }).then(function (data) {
+         toast(data.message || "设置已保存");
++        if (data.needsConsoleRestart) toast("控制台监听地址已修改，重启控制台后生效", "info");
+         if (!data.needsRestart) return loadConfig();
+         return confirmDialog("监听地址或端口已修改，是否立即重启 dsh 使配置生效？", { title: "需要重启", okText: "立即重启" })
+           .then(function (ok) { if (ok) return serviceAction("restart"); return loadConfig(); });
+@@ -1327,6 +1363,10 @@
      if (action === "start") {
        $("px-enabled").checked = true;
        updateProxyButtons();
@@ -2685,8 +2882,8 @@ diff -ruN a/ui.html b/ui.html
      return withBusy(button, function () {
        return api("/api/config", { method: "POST", body: proxyBody() })
 diff -ruN a/uninstall.ps1 b/uninstall.ps1
---- a/uninstall.ps1	2026-12-11 12:18:41.551759603 +0800
-+++ b/uninstall.ps1	2026-12-11 12:18:41.558759569 +0800
+--- a/uninstall.ps1	2026-12-11 12:37:54.612268997 +0800
++++ b/uninstall.ps1	2026-12-11 12:37:54.623269033 +0800
 @@ -7,9 +7,12 @@
  }
  
@@ -2704,9 +2901,9 @@ diff -ruN a/uninstall.ps1 b/uninstall.ps1
  
  if (Test-Path $Target) {
 diff -ruN a/uninstall.sh b/uninstall.sh
---- a/uninstall.sh	2026-12-11 12:18:41.551759603 +0800
-+++ b/uninstall.sh	2026-12-11 12:18:41.558759569 +0800
-@@ -4,10 +4,49 @@
+--- a/uninstall.sh	2026-12-11 12:37:54.613269000 +0800
++++ b/uninstall.sh	2026-12-11 12:37:54.623269033 +0800
+@@ -4,10 +4,53 @@
  
  PREFIX="${DSH_CONSOLE_PREFIX:-$HOME/.local/share/dsh-console}"
  BIN_DIR="${DSH_CONSOLE_BIN:-$HOME/.local/bin}"
@@ -2736,8 +2933,12 @@ diff -ruN a/uninstall.sh b/uninstall.sh
 +TARGET="$PREFIX/dsh-console.js"
 +for proc in /proc/[0-9]*; do
 +  pid=${proc#/proc/}
-+  [ "$pid" = "$$" ] || continue
-+  [ "$pid" = "$PPID" ] || continue
++  # 跳过自己和父进程（调用方 shell）。原来写成 `[ "$pid" = "$$" ] || continue`，
++  # 逻辑是反的：只有 pid 等于自己时才往下走，其余全被跳过——等于这段停进程从来没生效过，
++  # 卸载后控制台进程继续活着占端口，而文件已经被删。
++  if [ "$pid" = "$$" ] || [ "$pid" = "$PPID" ]; then
++    continue
++  fi
 +  [ -r "$proc/cmdline" ] || continue
 +  if tr '\0' '\n' < "$proc/cmdline" 2>/dev/null | grep -Fxq "$TARGET"; then
 +    kill "$pid" 2>/dev/null || true
